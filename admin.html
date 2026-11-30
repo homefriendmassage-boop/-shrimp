@@ -24,6 +24,9 @@
     .container { max-width: 600px; margin: 0 auto; padding-bottom: 50px; }
     .header { margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--card-border); padding-bottom: 15px;}
     .header-title { font-size: 1.5rem; font-weight: 600; }
+    .staff-identity { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; color: var(--text-muted); font-size: 0.85rem; }
+    .staff-identity[hidden] { display: none; }
+    .staff-identity strong { color: var(--text-main); overflow-wrap: anywhere; }
     .op-badge { background: #334155; padding: 5px 10px; border-radius: 8px; font-size: 0.8rem; }
     
     .card { background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 16px; padding: 20px; margin-bottom: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
@@ -336,7 +339,13 @@
 
   <div class="container" id="mainAppContainer">
     <div class="header no-print">
-      <div class="header-title"><i class="fa-solid fa-user-shield"></i> Admin Panel</div>
+      <div>
+        <div class="header-title"><i class="fa-solid fa-user-shield"></i> Admin Panel</div>
+        <div id="staffIdentity" class="staff-identity" hidden>
+          <span>รหัสร้านค้า <strong id="staffShopCode"></strong></span>
+          <span>เลขสมาชิก <strong id="staffMemberCode"></strong></span>
+        </div>
+      </div>
       <div class="op-badge" id="opProfile">ตรวจสอบสิทธิ์...</div>
     </div>
 
@@ -999,6 +1008,8 @@
     }
 
     async function checkAdminAccess() {
+      const staffIdentity = document.getElementById('staffIdentity');
+      staffIdentity.hidden = true;
       const shopPortalLink = document.getElementById('shopPortalLink');
       const saasAdminLink = document.getElementById('saasAdminLink');
       saasAdminLink.classList.add('hidden');
@@ -1028,9 +1039,15 @@
             saasAdminLink.classList.remove('hidden');
           }
           
+          const shopCode = user.shop_id || currentShopId;
+          document.getElementById('staffShopCode').textContent = shopCode;
+          document.getElementById('staffMemberCode').textContent =
+            formatMemberCode(shopCode, user.member_id) || 'ยังไม่มีเลขสมาชิก';
+          staffIdentity.hidden = false;
+
           let roleBadge = "พนักงาน (Operator)";
           if (['Superadmin', 'Admin'].includes(currentUserRole)) {
-            roleBadge = "แอดมินบ่อ · " + formatMemberCode(currentShopId, 'M0000');
+            roleBadge = "แอดมินบ่อ";
             const playerLink = document.getElementById('switchToPlayer');
             playerLink.href = await configuredPlayerEntryUrl(currentShopId);
             playerLink.classList.remove('hidden');
@@ -1077,6 +1094,7 @@
           }
         }
       } catch (error) {
+        staffIdentity.hidden = true;
         shopPortalLink.classList.add('hidden');
         saasAdminLink.classList.add('hidden');
         currentUserRole = 'Customer';
