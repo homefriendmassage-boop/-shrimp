@@ -370,6 +370,7 @@
     <div class="admin-shortcuts no-print">
       <a id="shopPortalLink" href="shop-create.html" class="btn btn-outline hidden">จัดการร้าน</a>
       <a id="switchToPlayer" class="btn btn-outline hidden">ไปหน้า Player</a>
+      <a id="cashBoardLink" class="btn btn-outline hidden">เปิดจอทีวี / MC</a>
     </div>
     <a id="saasAdminLink" href="admin.html?saas=1" class="btn btn-outline hidden no-print" style="display:block;text-align:center;margin-bottom:15px">แอดมิน SaaS · เปิด–ปิดร้าน</a>
     <div id="adminApiError" class="card hidden no-print" role="alert" style="color:var(--yellow-main)"></div>
@@ -538,7 +539,6 @@
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0">
           <button type="button" class="btn btn-outline" onclick="createTableRange(this)">สร้างโต๊ะชุด</button>
           <button type="button" class="btn btn-outline" onclick="shareShopFromTables()">แชร์ร้านให้ลูกค้า</button>
-          <a class="btn btn-outline" id="cashBoardLink" target="_blank" rel="noopener">จอทีวีและ MC</a>
           <button class="btn btn-outline hidden" id="boardPasswordSettings" type="button">ตั้งรหัสผ่านจอ MC</button>
         </div>
         </details>
@@ -1012,6 +1012,8 @@
       const staffIdentity = document.getElementById('staffIdentity');
       staffIdentity.hidden = true;
       const shopPortalLink = document.getElementById('shopPortalLink');
+      const cashBoardLink = document.getElementById('cashBoardLink');
+      cashBoardLink.classList.add('hidden');
       const saasAdminLink = document.getElementById('saasAdminLink');
       saasAdminLink.classList.add('hidden');
       const portalHref = 'shop-create.html?shop=' + encodeURIComponent(currentShopId);
@@ -1046,6 +1048,10 @@
             formatMemberCode(shopCode, user.member_id) || 'ยังไม่มีเลขสมาชิก';
           staffIdentity.hidden = false;
 
+          const canOpenBoard = ['Admin', 'Superadmin', 'Cashier', 'MC'].includes(currentUserRole);
+          cashBoardLink.href = 'board.html?shop=' + encodeURIComponent(currentShopId);
+          cashBoardLink.classList.toggle('hidden', !canOpenBoard);
+
           let roleBadge = "พนักงาน (Operator)";
           if (['Superadmin', 'Admin'].includes(currentUserRole)) {
             roleBadge = "แอดมินบ่อ";
@@ -1059,7 +1065,7 @@
           document.getElementById('tabTables').classList.toggle('hidden', !canOpenTableWorkspace());
           if (currentUserRole === 'MC') {
             document.getElementById('opProfile').textContent = 'MC';
-            document.getElementById('tabControl').textContent = 'แดชบอร์ด MC';
+            document.getElementById('tabControl').textContent = 'บันทึกผลชั่งกุ้ง';
             for (const id of ['tabPending','tabReport','cardCreditManage','cardUserManage','cardSettings',
               'cardCancelBet','cardLiveBets','btnOpenRound','btnCloseBetting']) {
               document.getElementById(id).classList.add('hidden');
@@ -1081,7 +1087,7 @@
             document.getElementById('txtNewTable').parentElement.classList.add('hidden');
             document.querySelector('button[onclick="createTableRange(this)"]').classList.add('hidden');
           } else if (currentUserRole === 'Operator') {
-            for (const id of ['tabControl','tabPending','tabReport','cashBoardLink']) {
+            for (const id of ['tabControl','tabPending','tabReport']) {
               document.getElementById(id).classList.add('hidden');
             }
             document.getElementById('txtNewTable').parentElement.classList.add('hidden');
@@ -1097,7 +1103,6 @@
           setInterval(fetchAdminDashboard, 3000); 
           loadTableList();
           document.getElementById('boardPasswordSettings').classList.toggle('hidden', !['Admin', 'Superadmin'].includes(currentUserRole));
-          document.getElementById('cashBoardLink').href = 'board.html?shop=' + encodeURIComponent(currentShopId);
           setInterval(() => {
             if (!document.hidden && document.getElementById('cardTableManage').getClientRects().length) {
               loadTableList().catch(() => {});
@@ -1111,6 +1116,7 @@
       } catch (error) {
         staffIdentity.hidden = true;
         shopPortalLink.classList.add('hidden');
+        cashBoardLink.classList.add('hidden');
         saasAdminLink.classList.add('hidden');
         currentUserRole = 'Customer';
         document.getElementById('adminTabs').style.display = 'none';
