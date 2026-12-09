@@ -1,3 +1,4 @@
+import { formatMemberCode, parseMemberCode } from '../_shared/member-code.mjs';
 import { parseShopPlayerLiff, readShopPlayerOverride, shopPlayerChannel, shopPlayerLiff, shopPlayerUrl } from '../_shared/shop-player-login.mjs';
 // Separate from member-approval. Deploy with verify_jwt=false: LINE verifies tokens below.
 // Required secrets: LINE_CHANNEL_ID_ADMIN, WEB_ORIGIN (origin only), and a Supabase server key.
@@ -71,6 +72,7 @@ export function validateQuery(input, role, shopId) {
   const { table, operation = 'select' } = input;
   if (!Object.hasOwn(fields, table)) fail('TABLE_NOT_ALLOWED', 403);
   if (!['select', 'insert', 'update', 'delete'].includes(operation)) fail('OPERATION_NOT_ALLOWED', 403);
+  if (role === 'MC' && (table !== 'rounds' || operation !== 'select')) fail('ADMIN_REQUIRED', 403);
   if (['Cashier','Operator'].includes(role)) {
     if (operation === 'select' && !['tables','rounds','bets'].includes(table)) fail('ADMIN_REQUIRED', 403);
     const allowedTableFields = ['is_open'];
@@ -80,7 +82,7 @@ export function validateQuery(input, role, shopId) {
     const roundUpdate = role === 'Cashier' && table === 'rounds' && closeRound;
     if (operation !== 'select' && !(operation === 'update' && (tableUpdate || roundUpdate))) fail('ADMIN_REQUIRED', 403);
   }
-  if (!['Admin', 'Superadmin', 'Operator', 'Cashier'].includes(role)) fail('ADMIN_REQUIRED', 403);
+  if (!['Admin', 'Superadmin', 'Operator', 'Cashier', 'MC'].includes(role)) fail('ADMIN_REQUIRED', 403);
   const columns = input.columns === '*' || input.columns === undefined ? fields[table].split(' ') : String(input.columns).split(',').map(s => s.trim());
   if (!columns.length || columns.some(c => !includes(fields[table], c))) fail('COLUMN_NOT_ALLOWED', 403);
   const filters = input.filters ?? [];
@@ -117,7 +119,7 @@ export function validateQuery(input, role, shopId) {
           if (key === 'table_name' && value !== null &&
               (typeof value !== 'string' || !value.trim() || value.length > 40)) fail('TABLE_NAME_INVALID');
           if (['is_open', 'is_hidden'].includes(key) && typeof value !== 'boolean') fail('TABLE_INVALID');
-          if (key === 'role' && !['Customer', 'Promoter', 'Backer', 'Operator', 'Cashier', 'Admin'].includes(String(value))) fail('ROLE_INVALID');
+          if (key === 'role' && !['Customer', 'Promoter', 'Backer', 'Operator', 'Cashier', 'MC', 'Admin'].includes(String(value))) fail('ROLE_INVALID');
           if (table === 'users' && key === 'status' && !['Active', 'Inactive'].includes(String(value))) fail('STATUS_INVALID');
         }
       }
@@ -887,10 +889,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true, referrer_shop_id: invite.data.referrer_shop_id });
       }
       if (input.action === 'platform_issue_admin_invite') {
-        const rawCode = typeof input.member_id === 'string' ? input.member_id.trim().toUpperCase() : '';
-        const scopedCode = /^M[0-9]*-([0-9]{4,18})$/.exec(rawCode);
-        const candidate = scopedCode ? 'M' + scopedCode[1] : rawCode;
-        const memberCode = !scopedCode || formatMemberCode(shopId, candidate) === rawCode ? candidate : '';
+        const memberCode = parseMemberCode(shopId, input.member_id);
         if (!/^SHOP_[0-9]{3,24}$/.test(shopId) || typeof memberCode !== 'string' ||
             !/^M[0-9]{4,18}$/.test(memberCode) || memberCode === 'M0000') fail('ADMIN_INVITEE_UNAVAILABLE');
         const [shop, owner, target] = await Promise.all([
@@ -979,8 +978,8 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       if (input.action === 'player_state') {
         const member = await db.from('users').select('role,status').eq('shop_id', shopId).eq('uid', claims.sub).maybeSingle();
         if (member.error) fail('PLAYER_STATE_UNAVAILABLE', 500);
-        if (['Cashier','Operator'].includes(member.data?.role)) {
-          if (member.data.status === 'Active') fail(member.data.role === 'Cashier' ? 'CASHIER_ADMIN_REQUIRED' : 'OPERATOR_ADMIN_REQUIRED', 403);
+        if (['Cashier','Operator','MC'].includes(member.data?.role)) {
+          if (member.data.status === 'Active') fail(member.data.role.toUpperCase() + '_ADMIN_REQUIRED', 403);
           fail('PLAYER_ACCESS_REQUIRED', 403);
         }
         const table = input.table_no;
@@ -1059,9 +1058,9 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         const profile = await db.from('users').select(input.action === 'wallet_request' ? 'uid,role,status,member_id,credit_balance,commission_balance,display_name' : 'uid,role,status,member_id,credit_balance,commission_balance')
           .eq('uid', claims.sub).eq('shop_id', shopId).maybeSingle();
         if (profile.error) fail('DATABASE_ERROR', 500);
-        if (['Cashier','Operator'].includes(profile.data?.role)) {
+        if (['Cashier','Operator','MC'].includes(profile.data?.role)) {
           if (input.action === 'player_profile' && input.include_wallet_requests !== true && profile.data.status === 'Active') {
-            return reply({ ok: true, destination: 'admin_tables', shop_id: shopId });
+            return reply({ ok: true, destination: profile.data.role === 'MC' ? 'admin_dashboard' : 'admin_tables', shop_id: shopId });
           }
           fail('PLAYER_ACCESS_REQUIRED', 403);
         }
@@ -1197,10 +1196,13 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       // Identity always comes from LINE verification, never from input.uid/role.
       const staff = await db.from('users').select('uid,shop_id,role,status,member_id,display_name').eq('uid', claims.sub).eq('shop_id', shopId).maybeSingle();
       if (staff.error) fail('DATABASE_ERROR', 500);
-      if (!staff.data || staff.data.status !== 'Active' || !['Admin', 'Superadmin', 'Operator', 'Cashier'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
+      if (!staff.data || staff.data.status !== 'Active' || !['Admin', 'Superadmin', 'Operator', 'Cashier', 'MC'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
       const shop = await db.from('shops').select('shop_id,status').eq('shop_id', shopId).maybeSingle();
       if (shop.error) fail('DATABASE_ERROR', 500);
       if (!shop.data || String(shop.data.status).toLowerCase() !== 'active') fail('SHOP_NOT_AVAILABLE', 403);
+      if (staff.data.role === 'MC' && !['access','query','round_finalize'].includes(input.action)) {
+        fail('ADMIN_REQUIRED', 403);
+      }
       if (staff.data.role === 'Operator' && !['access','query','table_qr','table_guest_manage','table_cash_payment','table_cash_bet'].includes(input.action)) {
         fail('ADMIN_REQUIRED', 403);
       }
@@ -1575,10 +1577,3 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
 }
 
 Deno.serve(makeHandler({ env: name => Deno.env.get(name) }));
-
-function formatMemberCode(shopId, memberId) {
-  const shop = /^SHOP_([0-9]{3,})$/.exec(String(shopId ?? ''));
-  const member = /^M([0-9]{4,})$/.exec(String(memberId ?? ''));
-  if (!shop || !member) return memberId;
-  return 'M' + (shop[1] === '000' ? '' : shop[1]) + '-' + member[1];
-}

@@ -1,3 +1,4 @@
+import { formatMemberCode } from '../_shared/member-code.mjs';
 import { readShopPlayerOverride, shopPlayerChannel, shopPlayerUrl } from '../_shared/shop-player-login.mjs';
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -250,10 +251,3 @@ Deno.serve(async (req) => {
     return reply("WALLET_UNAVAILABLE", 503);
   }
 });
-
-function formatMemberCode(shopId, memberId) {
-  const shop = /^SHOP_([0-9]{3,})$/.exec(String(shopId ?? ''));
-  const member = /^M([0-9]{4,})$/.exec(String(memberId ?? ''));
-  if (!shop || !member) return memberId;
-  return 'M' + (shop[1] === '000' ? '' : shop[1]) + '-' + member[1];
-}

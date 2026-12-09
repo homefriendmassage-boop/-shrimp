@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>แอปผู้เล่น - บ่อตกกุ้ง</title>
-  <script src="config.js?v=shop-liff-1"></script>
+  <script src="config.js?v=member-code-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
   <script src="payment-ui.js?v=1"></script>
@@ -771,12 +771,13 @@
     const ownerNoticeStatus = document.getElementById('retryOwnerNoticeResult');
     ownerNoticeButton.onclick = () => syncOwnerNotice(ownerNoticeButton, ownerNoticeStatus, 'retry_notice');
 
-    function openStaffWorkspace(shopId) {
+    function openStaffWorkspace(shopId, dashboard = false) {
       const url = new URL('https://liff.line.me/' + APP_CONFIG.LIFF_ID_ADMIN);
       url.searchParams.set('shop', shopId);
-      url.searchParams.set('tab', 'tables');
-      showMembershipGate('กำลังเปิดผังโต๊ะสำหรับพนักงาน', null);
-      document.getElementById('membershipGateTitle').textContent = 'ผังโต๊ะหลังบ้าน';
+      url.searchParams.set('tab', dashboard ? 'control' : 'tables');
+      const title = dashboard ? 'แดชบอร์ด MC' : 'ผังโต๊ะหลังบ้าน';
+      showMembershipGate('กำลังเปิด' + title, null);
+      document.getElementById('membershipGateTitle').textContent = title;
       const link = document.getElementById('staffAdminLink');
       link.href = url.href;
       link.classList.remove('hidden');
@@ -831,8 +832,8 @@
       try {
         const result = await readPlayerProfile('player_profile', referralMemberId
           ? { referral_member_id: referralMemberId } : {});
-        if (result.destination === 'admin_tables') {
-          openStaffWorkspace(result.shop_id);
+        if (['admin_tables','admin_dashboard'].includes(result.destination)) {
+          openStaffWorkspace(result.shop_id, result.destination === 'admin_dashboard');
           return;
         }
         if (referralMemberId && result.state !== 'NotApplied') {
@@ -1138,9 +1139,9 @@
         isRoundOpen = false;
         targetEndTimeMs = 0;
         lockBettingUI(true);
-        if (['CASHIER_ADMIN_REQUIRED','OPERATOR_ADMIN_REQUIRED'].includes(error.message)) {
+        if (['CASHIER_ADMIN_REQUIRED','OPERATOR_ADMIN_REQUIRED','MC_ADMIN_REQUIRED'].includes(error.message)) {
           currentUserStatus = 'Inactive';
-          openStaffWorkspace(currentShopId);
+          openStaffWorkspace(currentShopId, error.message === 'MC_ADMIN_REQUIRED');
         } else if (error.message === 'PLAYER_ACCESS_REQUIRED') {
           currentUserStatus = 'Inactive';
           showMembershipGate('บัญชียังไม่พร้อมใช้งาน กรุณาติดต่อผู้ดูแลร้าน', memberId);
