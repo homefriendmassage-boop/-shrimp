@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>Admin Panel - บ่อตกกุ้ง</title>
-  <script src="config.js?v=shop-liff-1"></script>
+  <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
   <script src="admin-api-client.js?v=guest-bills-1"></script>
   <script src="accounting-day.js?v=1"></script>
@@ -404,7 +404,7 @@
         <div class="form-group" style="border-top: 1px dashed var(--card-border); padding-top: 15px; margin-bottom: 0;">
           <label>น้ำหนักกุ้ง (กรัม)</label>
           <div style="display: flex; gap: 10px;">
-            <input type="number" id="txtShrimpWeight" class="form-control" placeholder="เช่น 54" style="flex: 2;">
+            <input type="number" id="txtShrimpWeight" aria-label="น้ำหนักกุ้ง (กรัม)" class="form-control" placeholder="เช่น 54" style="flex: 2;">
             <button class="btn btn-orange" id="btnFinalize" style="flex: 1;" onclick="submitFinalize()"><i class="fa-solid fa-scale-balanced"></i> คำนวณ + ตัดผล</button>
           </div>
         </div>
@@ -447,7 +447,7 @@
             </button>
         </div>
         <div class="form-group" style="display: flex; gap: 10px; margin-bottom: 15px;">
-          <input type="text" id="txtSearchUser" class="form-control" placeholder="LINE User ID หรือรหัสสมาชิก" style="flex: 2;">
+          <input type="text" id="txtSearchUser" oninput="clearManagedUser()" class="form-control" placeholder="LINE User ID หรือรหัสสมาชิก" style="flex: 2;">
           <button class="btn btn-blue" style="flex: 1;" onclick="searchUser()"><i class="fa-solid fa-search"></i> ค้นหา</button>
         </div>
         
@@ -470,10 +470,11 @@
                <option value="Promoter">Promoter (ผู้แนะนำ/ห้ามเล่น)</option>
                <option value="Cashier">Cashier (แคชเชียร์บ่อ)</option>
                <option value="Operator">Operator (พนักงาน)</option>
+               <option value="MC">MC (ดูสถานะรอบและตัดผลชั่งกุ้ง)</option>
                <option value="Admin">Admin (แอดมินบ่อ)</option>
                <option value="Backer">Backer (เพิ่มเข้าทีมรับจบ)</option>
              </select>
-             <button class="btn btn-blue" style="flex: 1; padding: 8px;" onclick="updateUserRole()">บันทึกข้อมูล</button>
+             <button id="saveUserRole" class="btn btn-blue" style="flex: 1; padding: 8px;" onclick="updateUserRole()">บันทึกข้อมูล</button>
           </div>
           <div id="backerRoleNote" style="display: none; color: #8b5cf6; font-size: 0.8rem; margin-top: 10px; text-align: center;">
              *เมื่อบันทึกเป็น Backer แล้ว กรุณากดปุ่ม <b>"จัดทีมคนรับจบ"</b> ด้านบนเพื่อแบ่งเปอร์เซ็นต์
@@ -978,7 +979,7 @@
               ['pending', 'tables'].includes(requestedTab)) {
             switchAdminTab(requestedTab);
           }
-          if (currentUserRole !== 'Operator') await loadGeneralMembershipRequests();
+          if (!['Operator','MC'].includes(currentUserRole)) await loadGeneralMembershipRequests();
 
           let hashData = window.location.hash; 
           if (['Admin', 'Superadmin'].includes(currentUserRole) && urlParams.get('tab') !== 'pending' && new URLSearchParams(window.location.search).get('tab') !== 'pending' && hashData && hashData.length > 1) {
@@ -1024,7 +1025,7 @@
         currentAdminName = user.display_name || user.member_id || 'พนักงานร้าน';
         currentUserRole = user.role;
         
-        if (!user || user.status !== 'Active' || !['Admin', 'Superadmin', 'Operator', 'Cashier'].includes(currentUserRole)) {
+        if (!user || user.status !== 'Active' || !['Admin', 'Superadmin', 'Operator', 'Cashier', 'MC'].includes(currentUserRole)) {
           document.getElementById('adminTabs').style.display = 'none';
           document.getElementById('adminContentView').classList.add('hidden');
           document.getElementById('tableContentView').classList.add('hidden');
@@ -1056,6 +1057,20 @@
           document.getElementById('opProfile').innerHTML = `<i class="fa-solid fa-user-tie"></i> ${roleBadge}`;
           
           document.getElementById('tabTables').classList.toggle('hidden', !canOpenTableWorkspace());
+          if (currentUserRole === 'MC') {
+            document.getElementById('opProfile').textContent = 'MC';
+            document.getElementById('tabControl').textContent = 'แดชบอร์ด MC';
+            for (const id of ['tabPending','tabReport','cardCreditManage','cardUserManage','cardSettings',
+              'cardCancelBet','cardLiveBets','btnOpenRound','btnCloseBetting']) {
+              document.getElementById(id).classList.add('hidden');
+            }
+            document.querySelector('.admin-stats-grid').classList.add('hidden');
+            document.getElementById('cardRoundControl').querySelector('.card-title').textContent = 'สถานะรอบชั่งกุ้ง';
+            switchAdminTab('control');
+            void fetchAdminDashboard();
+            setInterval(fetchAdminDashboard, 3000);
+            return;
+          }
           if (currentUserRole === 'Cashier') {
             document.body.classList.add('cashier-workspace');
             document.getElementById('opProfile').textContent = 'แคชเชียร์บ่อ';
@@ -1231,6 +1246,7 @@
     function switchAdminTab(tab) {
         if (document.getElementById('adminTabs').style.display !== 'flex') return;
         if (['Cashier','Operator'].includes(currentUserRole)) tab = 'tables';
+        if (currentUserRole === 'MC') tab = 'control';
         if (tab === 'tables' && !canOpenTableWorkspace()) tab = 'control';
         const showTables = tab === 'tables';
         document.body.classList.toggle('table-workspace', showTables);
@@ -1380,10 +1396,17 @@
         document.getElementById('backerRoleNote').style.display = role === 'Backer' ? 'block' : 'none';
     }
 
-    async function searchUser() { 
-        const search = document.getElementById('txtSearchUser').value.trim();
+    let memberSearchRequest = 0;
+    function clearManagedUser() {
+        memberSearchRequest++;
         selectedUserIdForManage = '';
         document.getElementById('userInfoContainer').style.display = 'none';
+    }
+
+    async function searchUser() {
+        clearManagedUser();
+        const request = memberSearchRequest;
+        const search = document.getElementById('txtSearchUser').value.trim();
         if (!search) return;
         const column = /^U[0-9a-f]{32}$/i.test(search) ? 'uid' : 'member_id';
         const lookup = column === 'uid' ? search : parseMemberCode(currentShopId, search);
@@ -1391,6 +1414,7 @@
         try {
             const { data: matches } = await _supabase.from('users').select('*').eq('shop_id', currentShopId)
                 .eq(column, lookup).limit(2);
+            if (request !== memberSearchRequest) return;
             if (matches.length > 1) return alert('พบรหัสซ้ำ กรุณาค้นหาด้วย LINE User ID');
             const [u] = matches;
             if(u) { 
@@ -1416,29 +1440,50 @@
                 checkRoleChange();
 
                 document.getElementById('userInfoContainer').style.display = 'block'; 
-            } else { alert("ไม่พบข้อมูลสมาชิก"); document.getElementById('userInfoContainer').style.display = 'none'; } 
-        } catch (e) { alert("เกิดข้อผิดพลาดในการค้นหา"); } 
+            } else {
+                alert('ไม่พบข้อมูลสมาชิกในร้านนี้ หากเพิ่งสมัคร ให้ตรวจสถานะคำขอในคิวรอดำเนินการ');
+            }
+        } catch (e) {
+            if (request === memberSearchRequest) alert('เกิดข้อผิดพลาดในการค้นหา');
+        }
     }
     
     async function updateUserStatus(ns) { if(!selectedUserIdForManage) return; await _supabase.from('users').update({ status: ns }).eq('shop_id', currentShopId).eq('uid', selectedUserIdForManage); alert(`อัปเดตสถานะสำเร็จ`); document.getElementById('userInfoContainer').style.display = 'none'; document.getElementById('txtSearchUser').value = ''; }
     
-    async function updateUserRole() { 
-        if(!selectedUserIdForManage) return; 
-        let nr = document.getElementById('selChangeRole').value; 
-        if (nr === 'Admin' && document.getElementById('txtSearchUser').value.trim() !== selectedUserIdForManage) {
-            return alert('กรุณาค้นหาด้วย LINE User ID ของสมาชิกก่อนตั้งเป็นแอดมิน');
+    async function updateUserRole() {
+        const uid = selectedUserIdForManage;
+        const button = document.getElementById('saveUserRole');
+        if (!uid || button.disabled) return;
+        const request = memberSearchRequest;
+        const role = document.getElementById('selChangeRole').value;
+        if (role === 'Admin') {
+            const name = document.getElementById('uManageName').textContent;
+            const code = document.getElementById('uManageId').textContent;
+            if (!confirm(`ตั้ง ${name} (${code}) เป็นแอดมินของร้านนี้?`)) return;
         }
-        let updateData = { role: nr };
-        if(nr === 'Backer') { updateData.backer_share = 0; updateData.backer_water_fee = 10; }
-        
-        const { error } = await _supabase.from('users').update(updateData).eq('shop_id', currentShopId).eq('uid', selectedUserIdForManage); 
-        if(error) return alert("อัปเดตสิทธิ์ล้มเหลว: " + error.message);
-        
-        if(nr === 'Backer') alert(`อัปเดตเป็นพาร์ทเนอร์รับจบเรียบร้อย!\n\nกรุณากดปุ่ม "จัดทีมคนรับจบ" ด้านบนเพื่อแบ่งสัดส่วน % ให้ถูกต้องครับ`); 
-        else if (nr === 'Promoter') alert(`อัปเดตสิทธิ์เป็น "ผู้แนะนำ (Promoter)" เรียบร้อยแล้ว\nบัญชีนี้จะไม่สามารถเข้าเล่นเกมได้ แต่แนะนำเพื่อนได้ตามปกติครับ`);
-        else alert(`อัปเดตสิทธิ์สำเร็จ`); 
-        
-        document.getElementById('userInfoContainer').style.display = 'none'; document.getElementById('txtSearchUser').value = ''; 
+        const updateData = { role };
+        if (role === 'Backer') {
+            updateData.backer_share = 0;
+            updateData.backer_water_fee = 10;
+        }
+
+        button.disabled = true;
+        try {
+            const { data } = await _supabase.from('users').update(updateData)
+                .eq('shop_id', currentShopId).eq('uid', uid).select('uid');
+            if (data.length !== 1) throw new Error('ไม่พบสมาชิกที่เลือกในร้านนี้');
+            if (request === memberSearchRequest) {
+                clearManagedUser();
+                document.getElementById('txtSearchUser').value = '';
+            }
+            if (role === 'Backer') alert('อัปเดตเป็นพาร์ทเนอร์รับจบแล้ว กรุณาแบ่งสัดส่วนในเมนูจัดทีมคนรับจบ');
+            else if (role === 'Promoter') alert('อัปเดตเป็นผู้แนะนำแล้ว บัญชีนี้แนะนำเพื่อนได้และเข้าเล่นเกมไม่ได้');
+            else alert('อัปเดตสิทธิ์สำเร็จ');
+        } catch (error) {
+            alert('อัปเดตสิทธิ์ล้มเหลว: ' + error.message);
+        } finally {
+            button.disabled = false;
+        }
     }
 
     // ==========================================
@@ -2110,6 +2155,7 @@
     }
 
     let dashboardRequest = 0;
+    let mcReadyRoundId = null;
     async function fetchAdminDashboard() {
       const request = ++dashboardRequest;
       try {
@@ -2119,6 +2165,11 @@
         if (request !== dashboardRequest) return;
         if(rounds && rounds.length > 0) {
           let r = rounds[0];
+          if (currentUserRole === 'MC') {
+            const ready = r.status === 'Closed' && r.resolver_type ? r.round_id : null;
+            if (ready !== mcReadyRoundId) document.getElementById('txtShrimpWeight').value = '';
+            mcReadyRoundId = ready;
+          }
           document.getElementById('adminRoundId').innerText = `รอบ ${formatRoundName(r.round_id)}`;
           targetEndTimeMs = r.end_time_ms || 0; let now = new Date().getTime();
           let badge = document.getElementById('adminStatusBadge');
@@ -2126,7 +2177,10 @@
 
           if (r.status === 'Open' && now < targetEndTimeMs) { 
               badge.innerHTML = `● LIVE`; badge.style.color = "var(--green-main)"; badge.style.background = "rgba(16,185,129,0.2)"; 
-              isRoundOpen = true; 
+              isRoundOpen = true;
+              subInfo.textContent = 'กำลังรับแทง';
+              subInfo.style.color = 'var(--text-muted)';
+              document.getElementById('resolverStatusMsg').style.display = 'none';
           } 
           else if (r.status === 'Open' || r.status === 'Closed') { 
               badge.innerHTML = `● ปิดรับแทง`; badge.style.color = "var(--red-main)"; badge.style.background = "rgba(239,68,68,0.2)"; 
@@ -2136,7 +2190,7 @@
               }
               
               if (r.resolver_type) {
-                  subInfo.innerText = `รอแอดมินใส่ผลกุ้งเพื่อตัดผล`;
+                  subInfo.innerText = `รอกรอกน้ำหนักกุ้งเพื่อตัดผล`;
                   subInfo.style.color = "var(--text-muted)";
                   document.getElementById('resolverStatusMsg').style.display = r.resolver_type === 'none' ? 'none' : 'block';
                   document.getElementById('txtResolverName').innerText = r.resolver_type === 'backer' ? 'แบงเกอร์ / ร้าน ตามที่จัดสรร' : 'ร้านค้ารับเอง';
@@ -2153,6 +2207,7 @@
               document.getElementById('resolverStatusMsg').style.display = 'none';
           }
 
+          if (currentUserRole === 'MC') return;
           const { data: bets } = await _supabase.from('bets').select('*').eq('shop_id', currentShopId).eq('round_id', r.round_id).neq('status', 'Cancelled').order('bet_id', { ascending: false });
           if (request !== dashboardRequest) return;
           tableRound = { id: r.round_id, status: r.status, betsComplete: Array.isArray(bets) && bets.length < 1000,
@@ -2178,7 +2233,8 @@
           isRoundOpen = false;
           targetEndTimeMs = 0;
           tableRound = null;
-          renderTableGrid();
+          mcReadyRoundId = null;
+          if (currentUserRole !== 'MC') renderTableGrid();
           document.getElementById('adminRoundId').textContent = 'รอบ -';
           document.getElementById('adminStatusBadge').textContent = 'ยังไม่มีรอบ';
           document.getElementById('adminRoundSubInfo').textContent = 'ยังไม่มีรอบในร้านนี้';
@@ -2193,6 +2249,7 @@
         if (request !== dashboardRequest) return;
         isRoundOpen = false;
         targetEndTimeMs = 0;
+        mcReadyRoundId = null;
         document.getElementById('adminStatusBadge').textContent = 'โหลดไม่สำเร็จ';
         document.getElementById('adminRoundSubInfo').textContent = 'โหลดข้อมูลรอบไม่สำเร็จ ระบบจะลองใหม่';
         showAdminApiError(e.message);
@@ -2441,8 +2498,17 @@
       const w = Number(document.getElementById('txtShrimpWeight').value);
       if (!Number.isFinite(w) || w <= 0 || w > 1000000) return alert("กรุณากรอกน้ำหนักกุ้งจริง (กรัม)");
 
+      const mcRound = mcReadyRoundId;
+      if (currentUserRole === 'MC' && !mcRound) return alert('กรุณารอปิดรับแทงและกันวงเงินรับจบก่อนตัดผล');
+      if (currentUserRole === 'MC' && !confirm(`ยืนยันผลรอบ ${formatRoundName(mcRound)} น้ำหนัก ${w} กรัม?`)) return;
       btn.disabled = true; btn.innerText = 'ประมวลผล...';
       try {
+        if (currentUserRole === 'MC') {
+          await _supabase.finalizeRound(mcRound, w);
+          void notifyRound(mcRound, 'result');
+          document.getElementById('txtShrimpWeight').value = '';
+          return;
+        }
         const { data: lr } = await _supabase.from('rounds').select('round_id, status, resolver_type').eq('shop_id', currentShopId).order('created_at', { ascending: false }).order('round_id', { ascending: false }).limit(1);
         if(!lr || lr.length === 0 || lr[0].status === 'Ended') throw new Error("ไม่พบรอบที่ต้องตัดผล หรือรอบถูกตัดผลไปแล้ว");
         

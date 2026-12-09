@@ -1,3 +1,4 @@
+import { formatMemberCode } from '../_shared/member-code.mjs';
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const SHOP = "SHOP_001";
@@ -49,7 +50,7 @@ Deno.serve(async (request) => {
     const code = /^M([0-9]{4,})$/.exec(member.data?.member_id ?? "");
     if (!code || member.data?.status !== "Active" || application.data?.state !== "Approved" ||
         application.data.member_id !== member.data.member_id) return fail("MEMBER_NOT_ACTIVE", 403);
-    return reply({ ok: true, member_code: "M001-" + code[1] });
+    return reply({ ok: true, member_code: formatMemberCode(SHOP, member.data.member_id) });
   } catch {
     return fail("LOOKUP_FAILED", 503);
   }

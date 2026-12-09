@@ -304,7 +304,8 @@ Deno.serve(async req => {
     const staff = await db.from('users').select('role,status').eq('shop_id', input.shop_id).eq('uid', claims.sub).maybeSingle();
     if (staff.error) return fail('DATABASE_ERROR', 500);
     const allowedRoles = creditRequest ? ['Admin', 'Superadmin', 'Operator'] : ['Admin', 'Superadmin', 'Operator', 'Cashier'];
-    if (staff.data?.status !== 'Active' || !allowedRoles.includes(staff.data.role)) return fail('ADMIN_REQUIRED', 403);
+    const canSendResult = !creditRequest && input.kind === 'result' && staff.data?.role === 'MC';
+    if (staff.data?.status !== 'Active' || !(allowedRoles.includes(staff.data.role) || canSendResult)) return fail('ADMIN_REQUIRED', 403);
     const shop = await db.from('shop_oa_runtime').select('shop_id,shop_name,status,line_oa_token,line_notifications_enabled').eq('shop_id', input.shop_id).maybeSingle();
     if (shop.error) return fail('DATABASE_ERROR', 500);
     if (shop.data?.status === 'active') shop.data.player_liff_override = await readShopPlayerOverride(db, input.shop_id);

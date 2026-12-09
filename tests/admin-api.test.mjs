@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 const shopLoginModule = new URL('../supabase/functions/_shared/shop-player-login.mjs', import.meta.url);
+const memberCodeModule = new URL('../supabase/functions/_shared/member-code.mjs', import.meta.url);
 const source = fs.readFileSync(new URL('../supabase/functions/admin-api/index.ts', import.meta.url), 'utf8')
   .replace(/^import .*createClient.*;$/m, '')
   .replace('../_shared/shop-player-login.mjs', shopLoginModule.href)
+  .replace('../_shared/member-code.mjs', memberCodeModule.href)
   .replace(/^Deno\.serve.*;$/m, '');
 const { validateQuery, makeHandler } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 const base = { table: 'users', columns: 'uid,role', filters: [], orders: [] };
@@ -25,6 +27,72 @@ test('player links use a common LIFF and preserve only the intended shop context
   });
   for (const shop of ['SHOP_000', 'SHOP_002', 'SHOP_100']) {
     assert.equal(context.playerEntryUrl(shop), url.origin + url.pathname + '?shop=' + shop);
+  }
+});
+
+test('browser and notifications use the same shop member codes and accept old references', async () => {
+  const context = vm.createContext({});
+  vm.runInContext(fs.readFileSync(new URL('../config.js', import.meta.url), 'utf8'), context);
+  for (const codes of [context, await import(memberCodeModule.href)]) {
+    for (const shop of ['000', '001', '002', '005', '1000']) {
+      const shopId = 'SHOP_' + shop;
+      const currentCode = 'SHOP' + shop + '-M0018';
+      const legacyCode = 'M' + (shop === '000' ? '' : shop) + '-0018';
+      assert.equal(codes.formatMemberCode(shopId, 'M0018'), currentCode);
+      for (const code of [currentCode, legacyCode, 'M0018']) {
+        assert.equal(codes.parseMemberCode(shopId, code), 'M0018');
+      }
+      const otherShop = shop === '005' ? 'SHOP_002' : 'SHOP_005';
+      assert.equal(codes.parseMemberCode(otherShop, currentCode), null);
+      assert.equal(codes.parseMemberCode(otherShop, legacyCode), null);
+    }
+    assert.equal(codes.formatMemberCode('SHOP0005', 'M0018'), 'SHOP005-M0018');
+  }
+});
+
+test('a member found by shop member code can be saved as Admin using their stored LINE UID', async () => {
+  const elements = new Map();
+  const document = { getElementById(id) {
+    if (!elements.has(id)) elements.set(id, { style: {} });
+    return elements.get(id);
+  } };
+  const uid = 'U' + 'a'.repeat(32);
+  const queries = [];
+  const _supabase = { from(table) {
+    const query = { table, filters: [] };
+    queries.push(query);
+    const chain = {
+      select() { return chain; },
+      eq(column, value) { query.filters.push([column, value]); return chain; },
+      limit() { return { data: [{ uid, member_id: 'M0018', display_name: 'Member', role: 'Customer', status: 'Active' }] }; },
+      update(values) { query.role = values.role; return chain; },
+      then(resolve) { return Promise.resolve({ data: [{ uid }] }).then(resolve); }
+    };
+    return chain;
+  } };
+  const context = vm.createContext({
+    document, _supabase, currentShopId: 'SHOP_005', selectedUserIdForManage: '',
+    confirm: () => true,
+    alert: message => assert.equal(message, 'อัปเดตสิทธิ์สำเร็จ')
+  });
+  vm.runInContext(fs.readFileSync(new URL('../config.js', import.meta.url), 'utf8'), context);
+  const page = fs.readFileSync(new URL('../admin.html', import.meta.url), 'utf8');
+  vm.runInContext(page.slice(page.indexOf('    function checkRoleChange()'), page.indexOf('    // คิวรอดำเนินการ')), context);
+
+  for (const shop of ['000', '001', '002', '005']) {
+    const shopId = 'SHOP_' + shop;
+    const memberCode = 'SHOP' + shop + '-M0018';
+    context.currentShopId = shopId;
+    queries.length = 0;
+    document.getElementById('txtSearchUser').value = memberCode;
+    await context.searchUser();
+    assert.equal(document.getElementById('uManageId').innerText, memberCode);
+    document.getElementById('selChangeRole').value = 'Admin';
+    await context.updateUserRole();
+    assert.deepEqual(queries, [
+      { table: 'users', filters: [['shop_id', shopId], ['member_id', 'M0018']] },
+      { table: 'users', filters: [['shop_id', shopId], ['uid', uid]], role: 'Admin' },
+    ]);
   }
 });
 
@@ -308,6 +376,74 @@ test('a shop invitation is issued only with the active shop owned by the verifie
   }]);
 });
 
+test('MC can read shop round status and finalize via the existing settlement RPC', async () => {
+  const calls = [];
+  const { handler, queries } = setup({ role: 'MC', rpc: async (name, args) => {
+    calls.push([name, args]);
+    return { data: 'ENDED' };
+  } });
+  const send = async payload => {
+    queries.length = 0;
+    return handler(request({ shop_id: 'SHOP_005', ...payload }));
+  };
+  assert.equal((await send({ action: 'access' })).status, 200);
+  assert.equal((await send({ action: 'query', table: 'rounds' })).status, 200);
+  assert.ok(queries.at(-1).calls.some(call => call.join(':') === 'eq:shop_id:SHOP_005'));
+  const round = { round_id: 'R-1', weight: 22 };
+  for (const payload of [
+    { action: 'round_open' },
+    { action: 'round_close_with_coverage', ...round },
+    { action: 'round_finalize_balanced', ...round },
+    { action: 'query', table: 'bets' },
+    { action: 'query', table: 'users' },
+    { action: 'query', table: 'rounds', operation: 'update', values: { status: 'Closed' } }
+  ]) {
+    assert.equal((await send(payload)).status, 403);
+  }
+  assert.equal((await send({ action: 'round_finalize', ...round, weight: 0 })).status, 400);
+  assert.equal((await send({ action: 'round_finalize', ...round })).status, 200);
+  assert.deepEqual(calls, [['finalize_staff_round', { p_shop: 'SHOP_005', p_round: 'R-1', p_weight: 22 }]]);
+  const inactive = setup({ role: 'MC', active: false });
+  assert.equal((await inactive.handler(request({ action: 'round_finalize', ...round }))).status, 403);
+});
+
+test('MC authorization is resolved per shop even when the same LINE account is a customer elsewhere', async () => {
+  const calls = [];
+  const roles = { SHOP_001: 'MC', SHOP_002: 'Customer', SHOP_005: 'MC' };
+  const handler = makeHandler({
+    env: name => ({ LINE_CHANNEL_ID_ADMIN: 'channel', SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only' })[name],
+    fetcher: async () => Response.json({ sub: 'operator', aud: 'channel', exp: Date.now() / 1000 + 60 }),
+    createDb: () => ({
+      from(table) {
+        const filters = {};
+        const chain = {
+          select: () => chain,
+          eq(key, value) { filters[key] = value; return chain; },
+          async maybeSingle() {
+            if (table === 'shops') return { data: { status: 'active' } };
+            assert.equal(table, 'users');
+            assert.equal(filters.uid, 'operator');
+            return { data: { role: roles[filters.shop_id], status: 'Active' } };
+          }
+        };
+        return chain;
+      },
+      async rpc(name, args) {
+        calls.push([name, args]);
+        return { data: 'ENDED' };
+      }
+    })
+  });
+  for (const shop_id of Object.keys(roles)) {
+    const response = await handler(request({ shop_id, action: 'round_finalize', round_id: 'R-1', weight: 22 }));
+    assert.equal(response.status, shop_id === 'SHOP_002' ? 403 : 200);
+  }
+  assert.deepEqual(calls, ['SHOP_001', 'SHOP_005'].map(p_shop =>
+    ['finalize_staff_round', { p_shop, p_round: 'R-1', p_weight: 22 }]
+  ));
+});
+
 test('Cashier can close a round and uses only dedicated APIs for coverage and results', () => {
   const target = { table:'rounds', operation:'update', filters:[{op:'eq', column:'round_id', value:'R-1'}] };
   const close = { ...target, values: { status: 'Closed' } };
@@ -524,6 +660,10 @@ test('active Cashier and Operator signed into Player are routed to the back offi
   for (const action of ['player_place_bet','player_cancel_bet','player_bet_history','wallet_request']) {
     assert.equal((await handler(request({ shop_id, action }))).status, 403);
   }
+  role = 'MC';
+  assert.deepEqual(await (await handler(request(profile))).json(), { ok:true, destination:'admin_dashboard', shop_id });
+  assert.equal((await (await handler(request({ shop_id, action:'player_state' }))).json()).code, 'MC_ADMIN_REQUIRED');
+  assert.equal((await handler(request({ shop_id, action:'player_place_bet' }))).status, 403);
   active = false;
   assert.equal((await handler(request(profile))).status, 403);
 });
