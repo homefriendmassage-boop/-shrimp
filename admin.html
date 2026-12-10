@@ -1224,7 +1224,15 @@
       try{
         await generalMembershipCall({action:'decide',id,decision});
         await loadGeneralMembershipRequests();
-      }catch(e){alert('ทำรายการไม่สำเร็จ: '+(e instanceof Error?e.message:'UNKNOWN_ERROR'))}
+      } catch (error) {
+        const messages = {
+          LINE_VERIFY_UNAVAILABLE: 'ติดต่อ LINE เพื่อยืนยันตัวตนไม่ได้ชั่วคราว คำขอนี้ยังไม่ได้บันทึก กรุณารอสักครู่แล้วลองอีกครั้ง',
+          LINE_AUTH_INVALID: 'เซสชัน LINE ใช้ไม่ได้ กรุณาปิดและเปิดหน้าหลังบ้านใหม่',
+          ALREADY_PROCESSED: 'คำขอนี้มีการดำเนินการแล้ว กรุณาตรวจสถานะล่าสุด'
+        };
+        if (error.message === 'ALREADY_PROCESSED') await loadGeneralMembershipRequests();
+        alert(messages[error.message] || 'ทำรายการไม่สำเร็จ: ' + error.message);
+      }
     }
 
     async function loadMembershipSummary() {
