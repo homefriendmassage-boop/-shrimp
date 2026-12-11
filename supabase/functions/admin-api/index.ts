@@ -1,5 +1,5 @@
 import { formatMemberCode, parseMemberCode } from '../_shared/member-code.mjs';
-import { parseShopPlayerLiff, readShopPlayerOverride, shopPlayerChannel, shopPlayerLiff, shopPlayerUrl } from '../_shared/shop-player-login.mjs';
+import { hasVerifiedFriendship, parseShopPlayerLiff, readShopPlayerOverride, shopPlayerChannel, shopPlayerLiff, shopPlayerUrl } from '../_shared/shop-player-login.mjs';
 // Separate from member-approval. Deploy with verify_jwt=false: LINE verifies tokens below.
 // Required secrets: LINE_CHANNEL_ID_ADMIN, WEB_ORIGIN (origin only), and a Supabase server key.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -590,27 +590,52 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true, board: result.data });
       }
       if (input.action === 'player_entry') return reply(await playerEntry(shopId));
-      if (!['access', 'query', 'membership_summary', 'promoter_team', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
+      if (!['access', 'query', 'membership_summary', 'promoter_team', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
       if (!['platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
       const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-      const playerRequest = (input.action === 'promoter_team' && input.promoter_portal === true) || ['promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'backer_portal'].includes(input.action);
+      const teamInvite = input.action === 'promoter_team_invite';
+      const playerRequest = teamInvite || (input.action === 'promoter_team' && input.promoter_portal === true) || ['promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'backer_portal'].includes(input.action);
       const channelKey = playerRequest ? 'LINE_CHANNEL_ID_PLAYER' : 'LINE_CHANNEL_ID_ADMIN';
       const shopLogin = input.shop_login === true;
       if (shopLogin && !playerRequest) fail('SHOP_LOGIN_NOT_ALLOWED', 403);
       const db = database();
-      const clientId = shopLogin ? shopPlayerChannel(env, shopId, await readShopPlayerOverride(db, shopId)) : env(channelKey);
+      const loginOverride = shopLogin || teamInvite ? await readShopPlayerOverride(db, shopId) : null;
+      if (teamInvite && !shopLogin && shopPlayerLiff(env, shopId, loginOverride)) fail('SHOP_LIFF_REQUIRED', 403);
+      const clientId = shopLogin ? shopPlayerChannel(env, shopId, loginOverride) : env(channelKey);
       if (shopLogin && !clientId) fail('SHOP_LOGIN_NOT_ALLOWED', 403);
       if (!clientId) fail(channelKey + '_MISSING', 503);
       if (!token || token.length > 16000) fail('LINE_AUTH_INVALID', 401);
       const identity = await verifyLineClaims(token, clientId, fetcher, input.action === 'player_state');
       let claims = identity;
-      if (shopLogin) {
+      if (shopLogin && (!teamInvite || input.operation === 'issue')) {
         if (!/^U[0-9a-f]{32}$/i.test(identity.sub)) fail('LINE_AUTH_INVALID', 401);
         const mapping = await db.rpc('resolve_shop_oa_member', { p_shop: shopId, p_oa_uid: identity.sub });
         if (mapping.error) fail('DATABASE_ERROR', 500);
         if (!mapping.data) fail('OA_ACCOUNT_NOT_LINKED', 403);
         claims = { ...identity, sub: mapping.data };
       }
+      if (teamInvite) {
+        const { operation, invite_id, base_rate, tiers } = input;
+        if (!['issue','preview','accept'].includes(operation) ||
+            (operation === 'issue'
+              ? !Number.isFinite(base_rate) || !Array.isArray(tiers) || tiers.length > 3
+              : typeof invite_id !== 'string' || !shopInviteIdPattern.test(invite_id))) fail('TEAM_INVITE_INVALID');
+        if (shopLogin && operation === 'accept' &&
+            !await hasVerifiedFriendship(input.line_access_token, clientId, identity.sub, fetcher)) {
+          fail('LINE_FRIEND_REQUIRED', 403);
+        }
+        const result = await db.rpc('manage_promoter_signup_invite', {
+          p_shop: shopId, p_uid: claims.sub, p_action: operation, p_native: shopLogin,
+          p_id: operation === 'issue' ? null : invite_id, p_base: operation === 'issue' ? base_rate : null,
+          p_tiers: operation === 'issue' ? tiers : null,
+          p_name: typeof identity.name === 'string' ? identity.name.slice(0, 80) : null,
+          p_picture: lineProfilePicture(identity.picture),
+        });
+        if (result.error) fail('TEAM_INVITE_UNAVAILABLE', 500);
+        if (result.data?.code !== 'OK') fail(result.data?.code || 'TEAM_INVITE_UNAVAILABLE', 409);
+        return reply({ ok: true, ...result.data });
+      }
+
       const canCreateShop = async () => {
         const configured = (env('SAAS_PLATFORM_ADMIN_UIDS') || '')
           .split(',').some(uid => uid.trim() === claims.sub);

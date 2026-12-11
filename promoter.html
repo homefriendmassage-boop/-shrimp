@@ -6,7 +6,7 @@
   <title>ระบบผู้แนะนำ (Promoter)</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="promoter-team.js?v=3"></script>
+  <script src="promoter-team.js?v=4"></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <style>
@@ -30,7 +30,15 @@
   </style>
 </head>
 <body>
-  <div class="container">
+  <section class="container card" id="promoterSignupInvite" hidden>
+    <h1 class="text-pink">คำเชิญเข้าทีมผู้แนะนำ</h1>
+    <p id="promoterInviteTerms"></p>
+    <p>บัญชีผู้แนะนำใช้แชร์ลิงก์ชวนเพื่อนและลงเล่นไม่ได้ การเปลี่ยนเป็นบัญชีผู้เล่นต้องให้ Admin เปลี่ยนสิทธิ์</p>
+    <button class="btn bg-pink" id="acceptPromoterInvite" type="button" hidden>ยินยอมและเข้าทีม</button>
+    <p class="feedback" id="promoterInviteStatus" role="status"></p>
+    <a id="promoterInviteAddFriend" class="text-pink" target="_blank" rel="noopener" hidden>เพิ่มเพื่อน LINE OA ของร้าน</a>
+  </section>
+  <div class="container" id="promoterContent">
     <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; border-bottom: 1px solid #2a2d3d; padding-bottom: 15px;">
       <div style="font-size: 1.3rem; font-weight: bold;" class="text-pink">
           <i class="fa-solid fa-share-nodes"></i> ระบบแนะนำเพื่อน
@@ -90,6 +98,8 @@
     const currentShopId = params.get('shop') ||
       (restored.origin === location.origin && restored.searchParams.get('shop')) || 'SHOP_000';
     let shopLogin = false;
+    const teamInviteId = params.get('team_invite') ??
+      (restored.origin === location.origin ? restored.searchParams.get('team_invite') : null);
 
     const byId = id => document.getElementById(id);
     const money = amount => Number(amount || 0).toLocaleString('th-TH', { style: 'currency', currency: 'THB' });
@@ -193,16 +203,83 @@
       finally { share.disabled = false; }
     };
 
+    const inviteErrors = {
+      TEAM_INVITE_EXISTING_MEMBER: 'บัญชีนี้เป็นสมาชิกของร้านแล้ว ให้หัวหน้าทีมส่งคำขอจากหน้าทีม แล้วให้ Admin อนุมัติหลังคุณยินยอม',
+      TEAM_INVITE_USED: 'ลิงก์เชิญนี้ถูกใช้แล้ว',
+      TEAM_INVITE_EXPIRED: 'ลิงก์เชิญหมดอายุ กรุณาขอลิงก์ใหม่จากหัวหน้าทีม',
+      TEAM_INVITE_INVALID: 'ลิงก์เชิญไม่ถูกต้อง',
+      LEGACY_MEMBERS_NOT_LINKED: 'ร้านยังจับคู่บัญชี LINE เดิมไม่ครบ กรุณาติดต่อ Admin เพื่อช่วยตรวจบัญชี',
+      SHOP_LIFF_REQUIRED: 'กรุณาเปิดลิงก์ผ่าน LINE LIFF ของร้านเพื่อให้ระบบตรวจบัญชีเดิมได้',
+      LINE_FRIEND_REQUIRED: 'กรุณาเพิ่มเพื่อน LINE OA ของร้านก่อน แล้วกดเข้าทีมอีกครั้ง'
+    };
+
     async function initPromoter() {
+      const hasInvite = teamInviteId !== null;
+      const invitePanel = byId('promoterSignupInvite');
+      const content = byId('promoterContent');
+      const status = byId('promoterInviteStatus');
+      if (hasInvite) {
+        invitePanel.hidden = false;
+        content.hidden = true;
+        status.textContent = 'กำลังตรวจคำเชิญ…';
+      }
       try {
         const requested = params.get('shop_login') === '1' ||
           (restored.origin === location.origin && restored.searchParams.get('shop_login') === '1');
-        const channel = requested ? await fetchPlayerEntry(currentShopId, AbortSignal.timeout(6000)) : null;
-        if (requested && !channel?.player_liff_id) throw new Error('SHOP_LOGIN_NOT_AVAILABLE');
-        shopLogin = requested;
+        const channel = (hasInvite || requested) ? await fetchPlayerEntry(currentShopId, AbortSignal.timeout(6000)) : null;
+        if ((requested && !channel?.player_liff_id) || (hasInvite && !channel)) throw new Error('SHOP_LOGIN_NOT_AVAILABLE');
+        shopLogin = Boolean(channel?.player_liff_id);
         await liff.init({ liffId: channel?.player_liff_id || APP_CONFIG.LIFF_ID_PLAYER });
-        if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
-        
+        if (!liff.isLoggedIn()) {
+          if (!hasInvite) { liff.login({ redirectUri: location.href }); return; }
+          const redirect = new URL(location.pathname,location.origin);
+          redirect.searchParams.set('shop', currentShopId);
+          redirect.searchParams.set('team_invite', teamInviteId);
+          liff.login({ redirectUri: redirect.href });
+          return;
+        }
+
+        if (hasInvite) {
+          const details = { invite_id: teamInviteId, shop_login: shopLogin };
+          const preview = await callPromoterTeamApi(currentShopId, 'promoter_team_invite', 'preview', details);
+          if (!preview.accepted) {
+            const pct = value => Number((Number(value)*100).toFixed(2));
+            byId('promoterInviteTerms').textContent = (preview.shop_name || currentShopId) + ' · ทีม ' + preview.leader_name
+              + ' · ส่วนแบ่งปกติ ' + pct(preview.base_rate) + '%'
+              + preview.tiers.map(tier => ' · เกิน ' + money(tier.threshold) + ' เพิ่ม ' + pct(tier.extra_rate) + '%').join('');
+            const accept = byId('acceptPromoterInvite');
+            status.textContent = '';
+            accept.hidden = false;
+            await new Promise(resolve => {
+              accept.onclick = async () => {
+                if (accept.disabled) return;
+                accept.disabled = true;
+                status.textContent = 'กำลังบันทึกการเข้าทีม…';
+                try {
+                  await callPromoterTeamApi(currentShopId, 'promoter_team_invite', 'accept', {
+                    ...details, line_access_token: shopLogin ? liff.getAccessToken() : undefined
+                  });
+                  resolve();
+                } catch (error) {
+                  status.textContent = inviteErrors[error.message] || 'เข้าทีมไม่สำเร็จ กรุณาติดต่อหัวหน้าทีม';
+                  if (error.message === 'LINE_FRIEND_REQUIRED' && channel.add_friend_url) {
+                    const friendLink = byId('promoterInviteAddFriend');
+                    friendLink.href = channel.add_friend_url;
+                    friendLink.hidden = false;
+                  }
+                  accept.disabled = false;
+                }
+              };
+            });
+          }
+          const target = new URL(location.pathname,location.origin);
+          target.searchParams.set('shop', currentShopId);
+          if (shopLogin) target.searchParams.set('shop_login', '1');
+          history.replaceState(null, '', target.href);
+          invitePanel.hidden = true;
+          content.hidden = false;
+        }
+
         const response = await fetch(APP_CONFIG.SUPABASE_URL + '/functions/v1/admin-api', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', apikey: APP_CONFIG.SUPABASE_ANON_KEY,
@@ -233,7 +310,10 @@
         copy.disabled = share.disabled = false;
         document.getElementById('qrCodeImg').src = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(refLink)}`;
         
-      } catch (e) { alert("Error: " + e.message); }
+      } catch (error) {
+        if (hasInvite && !invitePanel.hidden) status.textContent = inviteErrors[error.message] || 'เปิดคำเชิญไม่สำเร็จ กรุณาลองเปิดลิงก์ใหม่';
+        else alert('เปิดหน้า Promoter ไม่สำเร็จ');
+      }
     }
 
     initPromoter();

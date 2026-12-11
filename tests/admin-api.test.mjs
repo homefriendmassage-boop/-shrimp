@@ -783,3 +783,48 @@ test('an active Promoter cannot place a private or scanned-table bet', async () 
     assert.equal((await response.json()).code, 'PLAYER_ACCESS_REQUIRED');
   }
 });
+
+test('new Promoter invitations verify the configured shop channel before accepting an unmapped LINE account', async () => {
+  const calls = [];
+  const uid = 'U' + '1'.repeat(32);
+  const inviteId = '00000000-0000-0000-0000-000000000042';
+  const handler = makeHandler({
+    env: name => ({ LINE_CHANNEL_ID_PLAYER: 'central', SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only' })[name],
+    fetcher: async (url, options) => {
+      if (options?.body?.get('id_token')) {
+        assert.equal(options.body.get('client_id'), '12345');
+        return Response.json({ sub: uid, aud: '12345', exp: Date.now() / 1000 + 60 });
+      }
+      if (String(url).includes('/oauth2/v2.1/verify')) return Response.json({ client_id: '12345' });
+      if (String(url).endsWith('/v2/profile')) return Response.json({ userId: uid });
+      if (String(url).includes('/friendship/')) return Response.json({ friendFlag: true });
+      assert.fail('Unexpected LINE request');
+    },
+    createDb: () => ({
+      from(table) {
+        assert.equal(table, 'shops');
+        const chain = { select: () => chain, eq: () => chain,
+          maybeSingle: async () => ({ data: { player_liff_override: '12345-Abcd' } }) };
+        return chain;
+      },
+      async rpc(name, args) {
+        assert.equal(name, 'manage_promoter_signup_invite');
+        calls.push(args);
+        return { data: { code: 'OK' } };
+      }
+    })
+  });
+  const send = payload => handler(request({
+    action: 'promoter_team_invite', operation: 'accept', invite_id: inviteId,
+    uid: 'forged', ...payload
+  }));
+  assert.equal((await (await send({})).json()).code, 'SHOP_LIFF_REQUIRED');
+  assert.equal((await (await send({ shop_login: true })).json()).code, 'LINE_FRIEND_REQUIRED');
+  assert.equal((await send({ shop_login: true, operation: 'preview' })).status, 200);
+  assert.equal((await send({ shop_login: true, line_access_token: 'friendship-proof' })).status, 200);
+  assert.deepEqual(calls.map(({ p_uid, p_id, p_action, p_native }) => [p_uid, p_id, p_action, p_native]), [
+    [uid, inviteId, 'preview', true],
+    [uid, inviteId, 'accept', true]
+  ]);
+});

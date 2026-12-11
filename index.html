@@ -460,7 +460,7 @@
       try {
         const restored = new URL(state, location.origin);
         if (restored.origin !== location.origin) return params;
-        for (const key of ['shop', 'table', 'd', 'table_token', 'ref', 'shop_login_check', 'shop_login', 'shop_liff_preview', 'legacy_login', 'withdraw_confirm']) {
+        for (const key of ['shop', 'table', 'd', 'table_token', 'ref', 'shop_login_check', 'shop_login', 'shop_liff_preview', 'legacy_login', 'withdraw_confirm', 'team_invite']) {
           if (!params.has(key) && restored.searchParams.has(key)) params.set(key, restored.searchParams.get(key));
         }
       } catch { /* Explicit query values remain authoritative. */ }
@@ -614,6 +614,13 @@
       }
 
       currentShopId = urlParams.get('shop') || currentShopId;
+      if (urlParams.has('team_invite')) {
+        const target = new URL('promoter.html', location.href);
+        target.searchParams.set('shop', currentShopId);
+        target.searchParams.set('team_invite', urlParams.get('team_invite'));
+        location.replace(target.href);
+        return;
+      }
       if (urlParams.has('shop_liff_preview')) {
         await previewShopLiff(urlParams);
         return;
