@@ -741,12 +741,45 @@ test('promoter team routes use the verified actor and the matching LINE channel'
   const action = 'promoter_team';
   assert.equal((await handler(request({ action, operation: 'read', shop_id: 'SHOP_002', actor: 'forged',
     promoter_portal: true }))).status, 200);
-  assert.equal((await handler(request({ action, operation: 'enable', member_id: 'M0018' }))).status, 200);
+  const requestId = '00000000-0000-0000-0000-000000000042';
+  assert.equal((await handler(request({ action, operation: 'consent', request_id: requestId, promoter_portal: true }))).status, 200);
+  assert.equal((await handler(request({ action, operation: 'approve', request_id: requestId }))).status, 200);
   assert.equal((await handler(request({ action, operation: 'assign', base_rate: .01, tiers: [{}, {}, {}, {}] }))).status, 400);
-  assert.deepEqual(channels, ['player', 'admin', 'admin']);
+  assert.deepEqual(channels, ['player', 'player', 'admin', 'admin']);
   assert.deepEqual(calls.map(({ name, p_shop, p_actor, p_admin, p_action }) =>
     [name, p_shop, p_actor, p_admin, p_action]), [
     ['manage_promoter_team', 'SHOP_002', 'verified-account', false, 'read'],
-    ['manage_promoter_team', 'SHOP_001', 'verified-account', true, 'enable']
+    ['manage_promoter_team', 'SHOP_001', 'verified-account', false, 'consent'],
+    ['manage_promoter_team', 'SHOP_001', 'verified-account', true, 'approve']
   ]);
+});
+
+test('an active Promoter cannot place a private or scanned-table bet', async () => {
+  const account = { uid: 'verified-account', role: 'Promoter', status: 'Active', member_id: 'M0018' };
+  const handler = makeHandler({
+    env: name => ({ LINE_CHANNEL_ID_PLAYER: 'player', SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only' })[name],
+    fetcher: async () => Response.json({ sub: account.uid, aud: 'player', exp: Date.now() / 1000 + 60 }),
+    createDb: () => ({
+      from(table) {
+        const data = {
+          shops: { status: 'active' },
+          users: account,
+          membership_applications: { state: 'Approved', member_id: account.member_id }
+        }[table];
+        assert.ok(data, 'A Promoter bet must be rejected before any table lookup');
+        const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data }) };
+        return chain;
+      },
+      rpc() { assert.fail('A Promoter bet must not reach the betting RPC'); }
+    })
+  });
+  for (const table_no of [undefined, '3']) {
+    const response = await handler(request({
+      action: 'player_place_bet', table_no, round_id: 'R-1', amount: '100',
+      bet_type: 'คู่', bet_id: '00000000-0000-0000-0000-000000000042'
+    }));
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).code, 'PLAYER_ACCESS_REQUIRED');
+  }
 });

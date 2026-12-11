@@ -6,6 +6,7 @@ create role service_role;
 create schema shop_finance_private;
 create table public.shops (shop_id text primary key, status text);
 create table public.users (shop_id text, uid text, member_id text, role text, status text, display_name text, commission_balance numeric, referrer_uid text, primary key(shop_id,uid));
+create table public.membership_applications (shop_id text, line_uid text, referral_member_id text, requested_at timestamptz);
 create table public.system_settings (shop_id text, comm_rate numeric);
 create table public.rounds (shop_id text,round_id text,status text,settled_at timestamptz);
 create table public.bets (shop_id text, bet_id uuid primary key,uid text,round_id text,amount numeric,created_at timestamptz,
@@ -137,3 +138,48 @@ begin
   assert (select sum(amount) from referral_wallet_entries)=2820;
 end;
 $team_role$;
+
+\ir ../supabase/migrations/20261211190000_require_promoter_team_consent.sql
+
+do $team_consent$
+declare
+  r jsonb;
+  request_one text;
+  request_two text;
+begin
+  insert into users values
+    ('SHOP_A','another','M0010','Promoter','Active','another',0,null),
+    ('SHOP_A','victim','M0011','Promoter','Active','victim',0,null);
+  insert into membership_applications values ('SHOP_A','another','M0002',clock_timestamp());
+  r := public.manage_promoter_team('SHOP_A','head_a','assign','M0010',null,.01,'[]',null,false);
+  assert r->>'state'='AwaitingConsent';
+  assert not exists (select 1 from shop_finance_private.current_promoter_team_assignments
+    where shop_id='SHOP_A' and promoter_uid='another');
+  select id::text into request_one from shop_finance_private.promoter_team_requests where promoter_uid='another';
+  assert public.manage_promoter_team('SHOP_A','head_c','assign','M0010',null,.01,'[]',null,false)->>'code'='TEAM_REQUEST_EXISTS';
+  assert public.manage_promoter_team('SHOP_A','admin','approve',request_one,null,null,null,null,true)->>'code'='TEAM_CONSENT_REQUIRED';
+  assert public.manage_promoter_team('SHOP_A','head_a','consent',request_one,null,null,null,null,false)->>'code'='TEAM_REQUEST_INVALID';
+  assert public.manage_promoter_team('SHOP_A','admin','consent',request_one,null,null,null,null,true)->>'code'='TEAM_REQUEST_INVALID';
+  r := public.manage_promoter_team('SHOP_A','admin','read',null,null,null,null,null,true);
+  assert r->'requests'->0->>'signup_referrer_id'='M0002';
+  r := public.manage_promoter_team('SHOP_A','another','read',null,null,null,null,null,false);
+  assert (r->'requests'->0->>'recipient')::boolean;
+  r := public.manage_promoter_team('SHOP_A','victim','read',null,null,null,null,null,false);
+  assert jsonb_array_length(r->'requests')=0;
+  assert public.manage_promoter_team('SHOP_A','another','consent',request_one,null,null,null,null,false)->>'state'='AwaitingApproval';
+  assert not exists (select 1 from shop_finance_private.current_promoter_team_assignments
+    where shop_id='SHOP_A' and promoter_uid='another');
+  assert public.manage_promoter_team('SHOP_A','admin','approve',request_one,'M0002',.02,'[]',null,true)->>'state'='Approved';
+  assert (select leader_uid='head_a' and base_rate=.01
+    from shop_finance_private.current_promoter_team_assignments where shop_id='SHOP_A' and promoter_uid='another');
+  assert public.manage_promoter_team('SHOP_A','admin','approve',request_one,null,null,null,null,true)->>'code'='TEAM_CONSENT_REQUIRED';
+  assert public.manage_promoter_team('SHOP_A','admin','assign','M0010','M0002',.005,'[]',null,true)->>'state'='AwaitingConsent';
+  select id::text into request_two from shop_finance_private.promoter_team_requests
+    where promoter_uid='another' and state='AwaitingConsent';
+  assert public.manage_promoter_team('SHOP_A','another','decline',request_two,null,null,null,null,false)->>'state'='Rejected';
+  assert (select leader_uid from shop_finance_private.current_promoter_team_assignments where shop_id='SHOP_A' and promoter_uid='another')='head_a';
+  assert (select leader_uid from shop_finance_private.promoter_team_referrals
+    where shop_id='SHOP_A' and player_uid='old' and promoter_uid='child')='head_a';
+  assert (select sum(amount) from referral_wallet_entries)=2820;
+end;
+$team_consent$;

@@ -1043,15 +1043,17 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       }
 
       if (input.action === 'promoter_team') {
-        const { operation, member_id, leader_id, base_rate, tiers, month } = input;
-        if (!['read','enable','disable','assign','remove'].includes(operation) ||
+        const { operation, member_id, leader_id, base_rate, tiers, month, request_id } = input;
+        const decision = ['consent','decline','approve','reject'].includes(operation);
+        if (!['read','assign','remove'].includes(operation) && !decision) fail('TEAM_REQUEST_INVALID');
+        if ((decision && (typeof request_id !== 'string' || !shopInviteIdPattern.test(request_id))) ||
             [member_id, leader_id].some(id => id != null && (typeof id !== 'string' || !/^M[0-9]{4,19}$/.test(id))) ||
             (month != null && (typeof month !== 'string' || !/^[1-9]\d{3}-(?:0[1-9]|1[0-2])-01$/.test(month))) ||
             (operation === 'assign' && (!Number.isFinite(base_rate) || !Array.isArray(tiers) || tiers.length > 3))) {
           fail('TEAM_RATE_INVALID');
         }
         const result = await db.rpc('manage_promoter_team', {
-          p_shop: shopId, p_actor: claims.sub, p_action: operation, p_member: member_id ?? null,
+          p_shop: shopId, p_actor: claims.sub, p_action: operation, p_member: decision ? request_id : member_id ?? null,
           p_leader: leader_id ?? null, p_base: base_rate ?? null, p_tiers: tiers ?? null, p_month: month ?? null,
           p_admin: !playerRequest,
         });
@@ -1104,7 +1106,8 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           fail('MEMBER_PROFILE_NOT_LINKED', 409);
         }
         if (['player_place_bet', 'player_cancel_bet', 'player_bet_history'].includes(input.action)) {
-          if (profile.data.status !== 'Active') fail('PLAYER_ACCESS_REQUIRED', 403);
+          if (profile.data.status !== 'Active' ||
+              (input.action === 'player_place_bet' && profile.data.role === 'Promoter')) fail('PLAYER_ACCESS_REQUIRED', 403);
           if (input.action === 'player_bet_history') {
             const history = await db.from('bets').select('bet_id,round_id,bet_type,amount,payout,status,play_mode,table_no,created_at')
               .eq('shop_id', shopId).eq('uid', claims.sub).order('created_at', { ascending: false }).limit(20);

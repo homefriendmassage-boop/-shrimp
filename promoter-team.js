@@ -19,6 +19,10 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
     TEAM_MEMBER_MUST_LEAVE: 'ให้ Admin นำบัญชีนี้ออกจากทีมเดิมก่อนสร้างทีมของตัวเอง',
     TEAM_SINGLE_LEVEL: 'เพิ่มตัวเองเป็นลูกทีมไม่ได้ และผู้แนะนำที่ดูแลลูกทีมอยู่แล้วเข้าทีมอื่นไม่ได้',
     TEAM_ADMIN_TRANSFER_REQUIRED: 'คนนี้อยู่ทีมอื่นแล้ว ให้ Admin เป็นผู้ย้ายทีม',
+    TEAM_REQUEST_INVALID: 'ไม่พบคำขอหรือบัญชีนี้ไม่มีสิทธิ์ดำเนินการ',
+    TEAM_REQUEST_STALE: 'ทีมของผู้รับคำขอเปลี่ยนแล้ว ให้ Admin ปฏิเสธคำขอนี้แล้วส่งใหม่',
+    TEAM_REQUEST_EXISTS: 'ผู้แนะนำคนนี้มีคำขอค้างอยู่ ให้ดำเนินการคำขอเดิมก่อน',
+    TEAM_CONSENT_REQUIRED: 'สมาชิกต้องยินยอมก่อน และคำขอต้องยังรออนุมัติ',
     TEAM_RATE_INVALID: 'ตรวจยอดเป้าและโบนัสให้เรียงจากน้อยไปมาก ค่าแนะนำรวมต้องอยู่ในอัตราของร้าน',
     TEAM_ACCESS_REQUIRED: 'บัญชีนี้ไม่มีสิทธิ์จัดการทีมผู้แนะนำ',
     LINE_AUTH_INVALID: 'กรุณาเปิดหน้านี้ใหม่ผ่าน LINE'
@@ -62,10 +66,15 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
     loading = true;
     status.textContent = 'กำลังโหลดข้อมูลทีม…';
     try {
-      if (operation !== 'read') await request(operation, details);
+      const result = operation === 'read' ? null : await request(operation, details);
       const data = await request('read', { month });
       render(data);
-      status.textContent = operation === 'read' ? '' : 'บันทึกแล้ว';
+      status.textContent = ({
+        AwaitingConsent: 'ส่งคำขอแล้ว รอสมาชิกยินยอม',
+        AwaitingApproval: 'ยินยอมแล้ว รอ Admin อนุมัติ',
+        Approved: 'อนุมัติและผูกทีมแล้ว',
+        Rejected: 'ปิดคำขอแล้ว'
+      })[result?.state] || (result ? 'บันทึกแล้ว' : '');
     } catch (error) {
       status.textContent = messages[error.message] || 'เปิดข้อมูลทีมแนะนำไม่สำเร็จ กรุณาลองใหม่';
     } finally { loading = false; }
@@ -73,6 +82,41 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
 
   function render(data) {
     body.replaceChildren();
+    const pending = data.requests ?? [];
+    if (pending.length) body.append(create('h3', 'คำขอเข้าทีม'));
+    for (const invite of pending) {
+      const card = create('div');
+      const member = invite.name || formatMemberCode(shopId, invite.member_id);
+      const leader = invite.leader_name || formatMemberCode(shopId, invite.leader_id);
+      card.append(create('strong', member + ' · ทีม ' + leader));
+      card.append(create('p', (invite.state === 'AwaitingConsent' ? 'รอสมาชิกยินยอม' : 'รอ Admin อนุมัติ')
+        + ' · ส่วนแบ่งปกติ ' + percent(invite.base_rate) + '%'));
+      if (admin) card.append(create('p', 'ผู้แนะนำตอนสมัคร '
+        + (invite.signup_referrer_id ? formatMemberCode(shopId, invite.signup_referrer_id) : 'ไม่มีข้อมูลในใบสมัคร')));
+      if (invite.tiers.length) card.append(create('p', invite.tiers.map(tier => 'เกิน ' + money(tier.threshold)
+        + ' เพิ่ม ' + percent(tier.extra_rate) + '%').join(' · ')));
+      if (!admin && invite.recipient && invite.state === 'AwaitingConsent') {
+        card.append(button('ยินยอมเข้าทีม', () => {
+          if (confirm('ยินยอมเข้าทีม ' + leader + ' ตามส่วนแบ่งที่แสดง? บัญชี Promoter ใช้แนะนำเพื่อนและลงเล่นไม่ได้')) {
+            void run('consent', { request_id: invite.id });
+          }
+        }), button('ไม่ยินยอม', () => {
+          if (confirm('ปฏิเสธคำขอเข้าทีมนี้?')) void run('decline', { request_id: invite.id });
+        }));
+      }
+      if (admin) {
+        if (invite.state === 'AwaitingApproval') card.append(button('อนุมัติเข้าทีม', () => {
+          if (confirm('อนุมัติให้ ' + member + ' เข้าทีม ' + leader + '?')) {
+            void run('approve', { request_id: invite.id });
+          }
+        }));
+        card.append(button('ปฏิเสธคำขอ', () => {
+          if (confirm('ปฏิเสธคำขอเข้าทีมนี้?')) void run('reject', { request_id: invite.id });
+        }));
+      }
+      body.append(card);
+    }
+
     const monthForm = create('form');
     const monthField = field(monthForm, 'เดือนบัญชี', 'month', 'month');
     monthField.value = data.month.slice(0, 7);
@@ -156,7 +200,8 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
       });
       member.focus();
     }
-    form.append(button('บันทึกทีมและส่วนแบ่ง', null, 'submit'));
+    form.append(create('p', 'การเพิ่มหรือย้ายลูกทีมจะส่งคำขอให้สมาชิกยินยอม แล้วรอ Admin อนุมัติ'));
+    form.append(button('ส่งคำขอหรือบันทึกส่วนแบ่งเดิม', null, 'submit'));
     form.onsubmit = event => {
       event.preventDefault();
       const memberId = parseMemberCode(shopId, member.value);
@@ -168,7 +213,7 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
       const schedule = tiers.filter(({ threshold }) => threshold.value).map(({ threshold, extra }) => ({
         threshold: Number(threshold.value), extra_rate: rate(extra.value)
       }));
-      if (!confirm('บันทึกทีมและส่วนแบ่งสำหรับลูกค้าใหม่? ลูกค้าที่เคยผูกลิงก์ไว้ยังใช้ทีมเดิม')) return;
+      if (!confirm('ยืนยันข้อมูลทีมและส่วนแบ่งสำหรับลูกค้าใหม่?')) return;
       void run('assign', { member_id: memberId, leader_id: leader?.value, base_rate: rate(base.value), tiers: schedule });
     };
     body.append(form);
