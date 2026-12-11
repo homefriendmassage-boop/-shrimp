@@ -150,7 +150,7 @@
     .summary-total { font-size:clamp(1.3rem,2.5vw,2.2rem); }
     .last-result-weight { font-size:clamp(1.3rem,2.2vw,2rem); }
     .board-tools { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:16px; color:var(--text-muted); }
-    .board-tools button { background:#252e42; border:1px solid #465472; color:white; padding:8px 12px; border-radius:8px; font:inherit; cursor:pointer; }
+    .board-tools button, #boardReturnToResults { background:#252e42; border:1px solid #465472; color:white; padding:8px 12px; border-radius:8px; font:inherit; cursor:pointer; }
     .board-tools #boardViewToggle { background:#244981; }
     .board-table-totals .round-table { font-size:clamp(.95rem,1.55vw,1.35rem); }
     .board-table-totals :is(th,td) { padding:10px clamp(8px,1.1vw,18px); }
@@ -158,6 +158,10 @@
     .board-table-totals td[colspan] { text-align:center; color:var(--text-muted); }
     .board-table-totals .even-total { color:#84b9ff; }
     .board-table-totals .odd-total { color:#ff8c96; }
+    .board-table-totals tr[data-side="even"] { background:#193b6d; }
+    .board-table-totals tr[data-side="odd"] { background:#632332; }
+    .board-table-totals tr[data-side="mixed"] { background:linear-gradient(90deg,#193b6d,#632332); }
+    #boardTablesPanel { scroll-margin-top:12px; }
     .history-panel { min-width:0; border:1px solid var(--card-border); background:#171925; border-radius:16px; overflow:hidden; }
     .history-heading { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:16px 14px 12px; }
     .history-heading h2 { margin:0; font-size:clamp(1rem,1.6vw,1.25rem); }
@@ -220,7 +224,7 @@
     </form>
     <div id="boardContent" hidden>
     <div class="board-tools">
-      <button type="button" id="boardViewToggle" aria-controls="boardResultsPanel boardTablesPanel">ดูยอดรายโต๊ะ</button>
+      <button type="button" id="boardViewToggle" aria-controls="boardTablesPanel" aria-expanded="false">ทวนยอดรายโต๊ะ</button>
       <button type="button" id="boardFullscreen">เต็มจอ</button>
       <span id="boardConnection" role="status">กำลังเชื่อมต่อ</span>
       <button type="button" id="boardLock">ล็อกจอ</button>
@@ -300,9 +304,10 @@
           <button type="button" id="nextHistoryPage">ถัดไป</button>
         </nav>
       </aside>
-      <aside class="history-panel" id="boardTablesPanel" aria-labelledby="boardTablesHeading" hidden>
+      <aside class="history-panel" id="boardTablesPanel" aria-labelledby="boardTablesHeading" tabindex="-1" hidden>
         <div class="history-heading">
-          <h2 id="boardTablesHeading">ยอดรายโต๊ะ</h2>
+          <h2 id="boardTablesHeading">ทวนยอดรายโต๊ะ</h2>
+          <button type="button" id="boardReturnToResults">กลับไปดูผลรอบ</button>
         </div>
         <div class="history-scroll board-table-totals" id="boardTableScroll" tabindex="0" role="region" aria-labelledby="boardTablesHeading">
           <table class="round-table">
@@ -392,9 +397,18 @@
     function showBoardTables(showTables) {
       resultsPanel.hidden = showTables;
       tablesPanel.hidden = !showTables;
-      viewToggle.textContent = showTables ? 'กลับไปดูผลรอบ' : 'ดูยอดรายโต๊ะ';
+      viewToggle.textContent = showTables ? 'กลับไปดูผลรอบ' : 'ทวนยอดรายโต๊ะ';
+      viewToggle.setAttribute('aria-expanded', String(showTables));
     }
-    viewToggle.onclick = () => showBoardTables(tablesPanel.hidden);
+    function toggleBoardTableReview() {
+      const showTables = tablesPanel.hidden;
+      showBoardTables(showTables);
+      const target = showTables ? tablesPanel : viewToggle;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: 'nearest' });
+    }
+    viewToggle.onclick = toggleBoardTableReview;
+    document.getElementById('boardReturnToResults').onclick = toggleBoardTableReview;
     const sessionKey = 'mc-board-session:' + boardShop;
     let boardSession;
     let boardRefreshTimer;
@@ -468,6 +482,10 @@
         : b.table_no == null ? -1 : a.table_no.localeCompare(b.table_no, 'th', { numeric: true }));
       for (const item of totals) {
         const row = list.insertRow();
+        const evenAmount = Number(item.even);
+        const oddAmount = Number(item.odd);
+        if (evenAmount > 0) row.dataset.side = oddAmount > 0 ? 'mixed' : 'even';
+        else if (oddAmount > 0) row.dataset.side = 'odd';
         row.insertCell().textContent = item.name;
         const even = row.insertCell();
         even.className = 'even-total';
@@ -475,7 +493,7 @@
         const odd = row.insertCell();
         odd.className = 'odd-total';
         odd.textContent = money(item.odd);
-        row.insertCell().textContent = money(Number(item.even) + Number(item.odd));
+        row.insertCell().textContent = money(evenAmount + oddAmount);
       }
     }
 
