@@ -111,3 +111,29 @@ begin
 end;
 $service_role$;
 reset role;
+
+\ir ../supabase/migrations/20261211160000_use_promoter_role_for_team_access.sql
+
+do $team_role$
+declare
+  r jsonb;
+begin
+  -- This Promoter was never added to the old leader list.
+  r := public.manage_promoter_team('SHOP_A','unassigned','read',null,null,null,null,null,false);
+  assert (r->>'can_manage')::boolean;
+  assert public.manage_promoter_team('SHOP_A','unassigned','assign','M0004',null,.01,'[]',null,false)->>'code'='TEAM_SINGLE_LEVEL';
+  assert public.manage_promoter_team('SHOP_A','unassigned','assign','M0009',null,.01,'[]',null,false)->>'code'='TEAM_PROMOTER_REQUIRED';
+  r := public.manage_promoter_team('SHOP_A','child','read',null,null,null,null,null,false);
+  assert not (r->>'can_manage')::boolean;
+  assert public.manage_promoter_team('SHOP_A','child','assign','M0004',null,.01,'[]',null,false)->>'code'='TEAM_MEMBER_MUST_LEAVE';
+  assert public.manage_promoter_team('SHOP_A','child','remove','M0003',null,null,null,null,false)->>'code'='TEAM_MEMBER_MUST_LEAVE';
+  assert public.manage_promoter_team('SHOP_A','admin','assign','M0004','M0003',.01,'[]',null,true)->>'code'='TEAM_MEMBER_MUST_LEAVE';
+  assert public.manage_promoter_team('SHOP_A','admin','remove','M0003',null,null,null,null,true)->>'code'='OK';
+  assert public.manage_promoter_team('SHOP_A','child','assign','M0004',null,.01,'[]',null,false)->>'code'='OK';
+  assert public.manage_promoter_team('SHOP_A','admin','assign','M0003','M0002',.01,'[]',null,true)->>'code'='TEAM_SINGLE_LEVEL';
+  -- Moving accounts out of a team affects future referral pairs only.
+  assert (select leader_uid from shop_finance_private.promoter_team_referrals
+    where shop_id='SHOP_A' and player_uid='old' and promoter_uid='child')='head_a';
+  assert (select sum(amount) from referral_wallet_entries)=2820;
+end;
+$team_role$;

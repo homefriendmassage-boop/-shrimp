@@ -15,8 +15,9 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
   };
   const messages = {
     TEAM_PROMOTER_REQUIRED: 'กรุณาใช้รหัสสมาชิกที่มีสิทธิ์ Promoter และยัง Active ในร้านนี้',
-    TEAM_LEADER_REQUIRED: 'กรุณาเลือก Promoter ที่ Admin เปิดสิทธิ์หัวหน้าทีมแล้ว',
-    TEAM_SINGLE_LEVEL: 'หัวหน้าทีมและลูกทีมต้องเป็นคนละบัญชี และระบบรองรับทีมย่อยหนึ่งชั้น',
+    TEAM_LEADER_REQUIRED: 'กรุณาเลือก Promoter ที่ Active ในร้านนี้',
+    TEAM_MEMBER_MUST_LEAVE: 'ให้ Admin นำบัญชีนี้ออกจากทีมเดิมก่อนสร้างทีมของตัวเอง',
+    TEAM_SINGLE_LEVEL: 'เพิ่มตัวเองเป็นลูกทีมไม่ได้ และผู้แนะนำที่ดูแลลูกทีมอยู่แล้วเข้าทีมอื่นไม่ได้',
     TEAM_ADMIN_TRANSFER_REQUIRED: 'คนนี้อยู่ทีมอื่นแล้ว ให้ Admin เป็นผู้ย้ายทีม',
     TEAM_RATE_INVALID: 'ตรวจยอดเป้าและโบนัสให้เรียงจากน้อยไปมาก ค่าแนะนำรวมต้องอยู่ในอัตราของร้าน',
     TEAM_ACCESS_REQUIRED: 'บัญชีนี้ไม่มีสิทธิ์จัดการทีมผู้แนะนำ',
@@ -63,7 +64,6 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
     try {
       if (operation !== 'read') await request(operation, details);
       const data = await request('read', { month });
-      panel.hidden = !admin && !data.can_manage && !data.rows.length;
       render(data);
       status.textContent = operation === 'read' ? '' : 'บันทึกแล้ว';
     } catch (error) {
@@ -105,28 +105,10 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
     }
 
     if (!editingCurrentMonth) return;
-    if (admin) {
-      const promotion = create('form');
-      const promoteMember = field(promotion, 'รหัสสมาชิก Promoter', 'text', 'member');
-      const operation = create('select');
-      operation.setAttribute('aria-label', 'สิทธิ์หัวหน้าทีม');
-      for (const [value, label] of [['enable', 'เปิดสิทธิ์หัวหน้าทีม'], ['disable', 'ปิดสิทธิ์หัวหน้าทีม']]) {
-        const option = create('option', label);
-        option.value = value;
-        operation.append(option);
-      }
-      promotion.append(operation, button('บันทึกสิทธิ์', null, 'submit'));
-      promotion.onsubmit = event => {
-        event.preventDefault();
-        const member = parseMemberCode(shopId, promoteMember.value);
-        if (!member) { status.textContent = messages.TEAM_PROMOTER_REQUIRED; return; }
-        if (operation.value === 'disable' && !confirm('ปิดสิทธิ์หัวหน้าทีมและหยุดรับลูกค้าใหม่เข้าทีมนี้?')) return;
-        void run(operation.value, { member_id: member });
-      };
-      body.append(promotion);
+    if (!admin && !data.can_manage) {
+      body.append(create('p', messages.TEAM_MEMBER_MUST_LEAVE));
+      return;
     }
-
-    if (!admin && !data.can_manage) return;
     const form = create('form');
     form.className = admin ? 'form-group' : 'withdraw-form';
     form.append(create('h3', admin ? 'จัดหรือย้ายลูกทีม' : 'เพิ่มลูกทีมหรือตั้งส่วนแบ่ง'));
