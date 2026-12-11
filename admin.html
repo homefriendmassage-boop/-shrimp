@@ -7,6 +7,7 @@
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
   <script src="admin-api-client.js?v=guest-bills-1"></script>
+  <script src="promoter-team.js?v=1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -483,6 +484,11 @@
         </div>
       </div>
       
+      <details class="card hidden" id="adminPromoterTeam">
+        <summary>ทีมผู้แนะนำและโบนัสรายเดือน</summary>
+        <div id="adminPromoterTeamBody"></div>
+      </details>
+
       <div class="card" id="cardSettings">
         <div class="card-title" style="color: var(--blue-main); margin-bottom: 0;">
           <div style="display: flex; justify-content: space-between; align-items: center;">
@@ -1054,6 +1060,10 @@
 
           let roleBadge = "พนักงาน (Operator)";
           if (['Superadmin', 'Admin'].includes(currentUserRole)) {
+            const teamPanel = document.getElementById('adminPromoterTeam');
+            teamPanel.classList.remove('hidden');
+            const team = mountPromoterTeam(document.getElementById('adminPromoterTeamBody'), currentShopId, { admin: true });
+            teamPanel.addEventListener('toggle', () => { if (teamPanel.open) void team.load(); });
             roleBadge = "แอดมินบ่อ";
             const playerLink = document.getElementById('switchToPlayer');
             playerLink.href = await configuredPlayerEntryUrl(currentShopId);

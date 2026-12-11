@@ -590,10 +590,10 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true, board: result.data });
       }
       if (input.action === 'player_entry') return reply(await playerEntry(shopId));
-      if (!['access', 'query', 'membership_summary', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
+      if (!['access', 'query', 'membership_summary', 'promoter_team', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
       if (!['platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
       const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-      const playerRequest = ['promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'backer_portal'].includes(input.action);
+      const playerRequest = (input.action === 'promoter_team' && input.promoter_portal === true) || ['promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'backer_portal'].includes(input.action);
       const channelKey = playerRequest ? 'LINE_CHANNEL_ID_PLAYER' : 'LINE_CHANNEL_ID_ADMIN';
       const shopLogin = input.shop_login === true;
       if (shopLogin && !playerRequest) fail('SHOP_LOGIN_NOT_ALLOWED', 403);
@@ -1042,6 +1042,24 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true });
       }
 
+      if (input.action === 'promoter_team') {
+        const { operation, member_id, leader_id, base_rate, tiers, month } = input;
+        if (!['read','enable','disable','assign','remove'].includes(operation) ||
+            [member_id, leader_id].some(id => id != null && (typeof id !== 'string' || !/^M[0-9]{4,19}$/.test(id))) ||
+            (month != null && (typeof month !== 'string' || !/^[1-9]\d{3}-(?:0[1-9]|1[0-2])-01$/.test(month))) ||
+            (operation === 'assign' && (!Number.isFinite(base_rate) || !Array.isArray(tiers) || tiers.length > 3))) {
+          fail('TEAM_RATE_INVALID');
+        }
+        const result = await db.rpc('manage_promoter_team', {
+          p_shop: shopId, p_actor: claims.sub, p_action: operation, p_member: member_id ?? null,
+          p_leader: leader_id ?? null, p_base: base_rate ?? null, p_tiers: tiers ?? null, p_month: month ?? null,
+          p_admin: !playerRequest,
+        });
+        if (result.error) fail('TEAM_UNAVAILABLE', 500);
+        if (result.data?.code !== 'OK') fail(result.data?.code || 'TEAM_UNAVAILABLE', 403);
+        return reply({ ok: true, ...result.data });
+      }
+
       if (playerRequest) {
         const shop = await db.from('shops').select('status,live_enabled,shop_name').eq('shop_id', shopId).maybeSingle();
         if (shop.error) fail('DATABASE_ERROR', 500);
@@ -1169,7 +1187,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
               .eq('shop_id', shopId).eq('uid', claims.sub)
               .order('credited_at', { ascending: false }).order('transaction_ref', { ascending: false }).limit(10),
             profile.data.role === 'Promoter'
-              ? db.from('referral_commission_credits').select('amount,credited_at')
+              ? db.from('referral_wallet_entries').select('amount,credited_at,type')
                 .eq('shop_id', shopId).eq('referrer_uid', claims.sub)
                 .order('credited_at', { ascending: false }).order('bet_id').limit(10)
               : { data: [] },
@@ -1179,7 +1197,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             type: 'ฝากเงิน', amount: entry.amount, status: 'Approved', created_at: entry.credited_at,
           }));
           const commission = referrals.data.map(entry => ({
-            type: 'ค่าแนะนำ', amount: entry.amount, status: 'Approved', created_at: entry.credited_at,
+            type: entry.type, amount: entry.amount, status: 'Approved', created_at: entry.credited_at,
           }));
           const history = [...requests.data, ...automatic, ...commission]
             .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at)).slice(0, 10);
