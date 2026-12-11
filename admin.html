@@ -187,6 +187,8 @@
       outline-offset:-4px;
     }
     #tableWorkspace .table-status-pending { background:#1d4280; border:1px solid #69a5ff; color:#fff; }
+    #tableListContainer .table-status-pending[data-side="odd"] { background:#702b3a; border-color:#ff909c; }
+    #tableListContainer .table-status-pending[data-side="mixed"] { background:linear-gradient(110deg,#1d4280,#702b3a); border-color:#ba9ff2; }
     #tableWorkspace .table-status-receive { background:#12523a; border:1px solid #49cf95; color:#fff; }
     #tableWorkspace .table-status-pay { background:#73360d; border:1px solid #ffac61; color:#fff; }
     #tableWorkspace button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
@@ -3269,6 +3271,8 @@
           item.append(line);
         }
         item.setAttribute('aria-pressed', String(row.table_no === selectedTable));
+        if (stakes.คู่ > 0) item.dataset.side = stakes.คี่ > 0 ? 'mixed' : 'even';
+        else if (stakes.คี่ > 0) item.dataset.side = 'odd';
         item.dataset.table = row.table_no;
         grid.append(item);
         if (focused === row.table_no) item.focus();
