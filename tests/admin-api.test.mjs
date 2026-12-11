@@ -721,3 +721,32 @@ test('rich menus accept blank food and booking links and preserve two-panel draf
   assert.equal(parse({ ...draft, booking_url: undefined, areas: [0, 1250].map(x =>
     ({ x, y: 0, width: 1250, height: 843 })) }).draft.areas.length, 2);
 });
+
+test('promoter team routes use the verified actor and the matching LINE channel', async () => {
+  const calls = [];
+  const channels = [];
+  const handler = makeHandler({
+    env: name => ({ LINE_CHANNEL_ID_PLAYER: 'player', LINE_CHANNEL_ID_ADMIN: 'admin',
+      SUPABASE_URL: 'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'server-only' })[name],
+    fetcher: async (_url, { body }) => {
+      const aud = body.get('client_id');
+      channels.push(aud);
+      return Response.json({ sub: 'verified-account', aud, exp: Date.now() / 1000 + 60 });
+    },
+    createDb: () => ({ async rpc(name, args) {
+      calls.push({ name, ...args });
+      return { data: { code: 'OK' } };
+    } })
+  });
+  const action = 'promoter_team';
+  assert.equal((await handler(request({ action, operation: 'read', shop_id: 'SHOP_002', actor: 'forged',
+    promoter_portal: true }))).status, 200);
+  assert.equal((await handler(request({ action, operation: 'enable', member_id: 'M0018' }))).status, 200);
+  assert.equal((await handler(request({ action, operation: 'assign', base_rate: .01, tiers: [{}, {}, {}, {}] }))).status, 400);
+  assert.deepEqual(channels, ['player', 'admin', 'admin']);
+  assert.deepEqual(calls.map(({ name, p_shop, p_actor, p_admin, p_action }) =>
+    [name, p_shop, p_actor, p_admin, p_action]), [
+    ['manage_promoter_team', 'SHOP_002', 'verified-account', false, 'read'],
+    ['manage_promoter_team', 'SHOP_001', 'verified-account', true, 'enable']
+  ]);
+});

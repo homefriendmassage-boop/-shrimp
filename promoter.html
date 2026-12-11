@@ -6,6 +6,7 @@
   <title>ระบบผู้แนะนำ (Promoter)</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
+  <script src="promoter-team.js?v=1"></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <style>
@@ -58,6 +59,10 @@
         <p id="withdrawBonusStatus" class="feedback" role="status"></p>
       </form>
     </div>
+
+    <section class="card" id="promoterTeam" hidden>
+      <h2 class="text-pink">ทีมผู้แนะนำและโบนัสรายเดือน</h2>
+    </section>
 
     <div class="card">
       <h3 style="margin-top: 0; border-bottom: 1px dashed #2a2d3d; padding-bottom: 10px;" class="text-pink">
@@ -216,6 +221,7 @@
         document.getElementById('promoterWallet').textContent = money(user.commission_balance);
         openWithdraw.disabled = false;
         shopName = result.shop_name || shopName;
+        void mountPromoterTeam(byId('promoterTeam'), currentShopId, { shopLogin }).load();
 
         // สร้าง Link และ QR Code
         const refLink = await configuredPlayerEntryUrl(currentShopId, { ref: formatMemberCode(currentShopId, user.member_id) });
