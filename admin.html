@@ -970,7 +970,7 @@
             return;
           }
           if (new URLSearchParams(location.search).get('saas') === '1' || urlParams.get('saas') === '1') {
-            const { mountSaasAdmin } = await import('./saas-admin.js?v=shop-controls-1');
+            const { mountSaasAdmin } = await import('./saas-admin.js?v=managed-branches-1');
             await mountSaasAdmin();
             return;
           }

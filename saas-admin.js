@@ -117,6 +117,7 @@ export async function mountSaasAdmin() {
       const planLabel = Object.hasOwn(planLabels, planCode) ? planLabels[planCode] : 'ยังไม่มีแพ็กเกจ';
       state.append(shop.shop_id + ' · ', label, ' · ' + planLabel);
       if (!shop.current_plan && ['starter', 'basic', 'pro'].includes(planCode)) state.append(' (ที่สมัคร)');
+      if (shop.branch_pending) state.append(' · มีคำขอเปิดสาขา');
       details.append(name, state);
       const control = document.createElement('button');
       control.type = 'button';

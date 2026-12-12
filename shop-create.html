@@ -127,7 +127,8 @@
     </section>
     <section id="owner-tools" hidden>
       <h2>จัดการสาขาและแอดมิน</h2>
-      <button id="open-branch" type="button">เปิดสาขาเพิ่ม</button>
+      <button id="open-branch" type="button">ขอเปิดสาขาเพิ่ม</button>
+      <p id="branch-request-status" role="status"></p>
       <form id="staff-invite-form">
         <label>รหัสสมาชิกของร้านนี้ <input id="staff-member-code" required maxlength="40" autocomplete="off"></label>
         <button type="submit" class="secondary">เชิญแอดมินเข้าร้าน</button>
@@ -294,6 +295,10 @@
       PLAN_EXTENSION_INVALID: 'เพิ่มได้ครั้งละ 1–365 วันและต้องระบุเหตุผล',
       SHOP_PLAN_NOT_EXTENDABLE: 'ร้านนี้ยังไม่มีแพ็กเกจที่เริ่มใช้งานแล้ว',
       PLAN_EXTENSION_FAILED: 'บันทึกวันเพิ่มไม่สำเร็จ กรุณาลองส่งอีกครั้ง',
+      BRANCH_REQUEST_UNAVAILABLE: 'ไม่มีคำขอเปิดสาขาที่รออนุมัติ',
+      REWARD_NOT_ELIGIBLE: 'ร้านนี้ไม่มีคำเชิญที่เข้าเงื่อนไขรับ Pro ฟรี',
+      REWARD_SHOP_NOT_READY: 'กรุณาตรวจสถานะเปิดร้านและการเชื่อม LINE OA ก่อน',
+      REWARD_BRANCH_ALREADY_PAID: 'สาขานี้มีแพ็กเกจที่ชำระแล้ว กรุณาตรวจรายการก่อนให้สิทธิ์ฟรี',
       PLATFORM_ADMIN_REQUIRED: 'บัญชี LINE นี้ไม่มีสิทธิ์ออกคำเชิญ',
       SHOP_DETAILS_INVALID: 'กรุณาตรวจสอบชื่อร้าน ชื่อเจ้าของ และเบอร์โทร',
       ADMIN_INVITEE_UNAVAILABLE: 'ใช้รหัสสมาชิกที่ยัง Active ในร้านนี้และยังไม่ได้เป็นแอดมิน',
@@ -653,6 +658,8 @@
         byId('share-panel').hidden = !canRefer;
         byId('referrer-shop').value = canRefer ? customerShop.shop_id : '';
         newInvite.disabled = !canRefer;
+        if (ownerShop && ownerShop !== 'SHOP_000') void loadBranchRequest().catch(() => {});
+        byId('open-branch').hidden = ownerShop === 'SHOP_000';
         if (selected?.can_manage_billing) void billing.showCatalog(selected);
         if (!selected?.can_manage_billing && !canRefer) {
           const managed = selected || (data.can_invite ? data.platform_shops?.find(shop => shop.shop_id === sourceShop) : null);
@@ -700,6 +707,33 @@
           row.append(settings);
           if (shop.shop_id !== 'SHOP_000' && (shop.paid_until || shop.trial_ends_at)) {
             mountPlanExtension(row, shop);
+          }
+          if (shop.shop_id !== 'SHOP_000') {
+            const action = (label, api, operation, confirmation) => {
+              const button = document.createElement('button');
+              button.type = 'button';
+              button.className = 'secondary';
+              button.textContent = label;
+              button.onclick = async () => {
+                if (!confirm(confirmation)) return;
+                button.disabled = true;
+                try {
+                  const result = await request(api, { shop_id: shop.shop_id, operation });
+                  status.textContent = result.starts_at
+                    ? 'ให้สิทธิ์ Pro แล้ว เริ่ม ' + new Date(result.starts_at).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok' })
+                    : 'อนุมัติแล้ว เจ้าของร้านเปิดลิงก์สมัครสาขาจากหน้าจัดการร้านได้';
+                } catch (error) {
+                  status.textContent = errors[error.message] || 'ดำเนินการไม่สำเร็จ';
+                } finally {
+                  button.disabled = false;
+                }
+              };
+              row.append(button);
+            };
+            if (shop.branch_pending) action('อนุมัติคำขอเปิดสาขา', 'platform_branch_request', 'approve',
+              'อนุมัติให้เจ้าของร้านนี้จัดทำทะเบียนสาขาใหม่หรือไม่?');
+            action('ให้สิทธิ์ Pro ฟรี', 'platform_pro_reward', 'grant',
+              'ยืนยันว่าตั้งค่า LINE OA ของร้านนี้แล้ว หากเป็นร้านแนะนำ ยืนยันด้วยว่าเปิดจริงและรับค่าแรกเข้าครบแล้ว');
           }
           addControl(row, shop, 'service_enabled', !active, active ? 'ปิดบริการร้าน' : 'เปิดบริการร้าน');
           const notice = document.createElement('button');
@@ -762,6 +796,11 @@
             status.textContent = errors[error.message] || 'ตรวจคำเชิญไม่สำเร็จ กรุณาเปิดลิงก์ใหม่';
             return;
           }
+          if (details.own_branch) {
+            plan.value = 'pro';
+            plan.disabled = true;
+            byId('plan-details').textContent = 'Pro ฟรี 30 วัน พร้อมตรวจสลิป 500 ครั้ง เริ่มเมื่อผู้ดูแลเปิดใช้งานสาขา';
+          }
           if (details.referrer_shop_id) {
             byId('registration-referrer-shop').value = details.referrer_shop_id;
             byId('registration-referral').hidden = false;
@@ -784,14 +823,29 @@
       }
     }
 
+    async function loadBranchRequest(operation = 'read') {
+      const { branch } = await request('platform_branch_request', { shop_id: ownerShop, operation });
+      const output = byId('branch-request-status');
+      output.replaceChildren();
+      if (!branch) return;
+      if (!branch.invite) output.textContent = 'ส่งคำขอแล้ว รอผู้ดูแลอนุมัติ';
+      else if (branch.invite.shop_id) output.textContent = 'สร้างสาขา ' + branch.invite.shop_id + ' แล้ว';
+      else if (Date.parse(branch.invite.expires_at) > Date.now()) {
+        const link = document.createElement('a');
+        link.href = 'shop-create.html?invite=' + encodeURIComponent(branch.invite.invite_id);
+        link.textContent = 'กรอกข้อมูลสาขาที่อนุมัติแล้ว';
+        output.append(link);
+      }
+    }
+
     byId('open-branch').onclick = async event => {
       const button = event.currentTarget;
       button.disabled = true;
       try {
-        const result = await request('platform_issue_shop_invite', { referrer_shop_id: ownerShop, own_branch: true });
-        location.assign('shop-create.html?invite=' + encodeURIComponent(result.invite_id));
+        await loadBranchRequest('request');
       } catch (error) {
-        status.textContent = errors[error.message] || 'เปิดแบบฟอร์มสมัครสาขาไม่สำเร็จ';
+        byId('branch-request-status').textContent = errors[error.message] || 'ส่งคำขอเปิดสาขาไม่สำเร็จ';
+      } finally {
         button.disabled = false;
       }
     };
@@ -928,7 +982,9 @@
         plan.value = result.plan_code;
         plan.disabled = true;
         status.textContent = 'บันทึกคำสมัครร้าน ' + result.shop_id + ' และแพ็กเกจแล้ว';
-        if (result.plan_code === 'free') {
+        if (result.own_branch) {
+          status.textContent += ' · รอผู้ดูแลตั้งค่า LINE OA และเปิดสิทธิ์ Pro ฟรี 30 วัน';
+        } else if (result.plan_code === 'free') {
           const portalData = await request('platform_shop_portal').catch(() => null);
           const created = portalData?.shops?.find(shop => shop.shop_id === result.shop_id);
           if (String(created?.status).toLowerCase() === 'active') {
