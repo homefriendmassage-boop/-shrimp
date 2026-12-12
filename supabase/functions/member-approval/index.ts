@@ -26,21 +26,27 @@ const env = name => Deno.env.get(name);
 
 async function verifyToken(token, clientId) {
   if (!clientId || !token) return null;
-  let response;
-  try {
-    response = await fetch('https://api.line.me/oauth2/v2.1/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ id_token: token, client_id: clientId }),
-      signal: AbortSignal.timeout(10000)
-    });
-  } catch {
-    throw new Error('LINE_VERIFY_UNAVAILABLE');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch('https://api.line.me/oauth2/v2.1/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ id_token: token, client_id: clientId }),
+        signal: AbortSignal.timeout(8000)
+      });
+      if (response.ok) {
+        const claims = await response.json();
+        return typeof claims?.sub === 'string' && /^U[0-9a-f]{32}$/i.test(claims.sub)
+          && claims.aud === clientId && Number(claims.exp) * 1000 > Date.now()
+          ? { uid: claims.sub, picture: linePicture(claims.picture) } : null;
+      }
+      if (response.status !== 429 && response.status < 500) return null;
+    } catch {
+      // A timeout, network error or invalid response may clear on a second try.
+    }
+    if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 300));
   }
-  if (!response.ok) return null;
-  const claims = await response.json();
-  return /^U[0-9a-f]{32}$/i.test(claims.sub) && claims.aud === clientId && Number(claims.exp) * 1000 > Date.now()
-    ? { uid: claims.sub, picture: linePicture(claims.picture) } : null;
+  throw new Error('LINE_VERIFY_UNAVAILABLE');
 }
 
 function linePicture(value) {
