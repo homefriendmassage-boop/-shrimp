@@ -160,6 +160,16 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
 
     if (!editingCurrentMonth) return;
     if (admin) {
+      body.append(create('h3', 'หัวหน้าทีมที่เปิดใช้งาน'));
+      if (data.leaders.length) {
+        const list = create('ul');
+        for (const leader of data.leaders) {
+          list.append(create('li', (leader.name || 'Promoter') + ' · ' + formatMemberCode(shopId, leader.member_id)));
+        }
+        body.append(list);
+      } else {
+        body.append(create('p', 'ร้านนี้ยังไม่มีหัวหน้าทีมที่เปิดใช้งาน ให้เลือก Promoter หลักในส่วนกำหนดหัวหน้าทีมด้านล่าง'));
+      }
       const leaderForm = create('form');
       leaderForm.className = 'form-group';
       leaderForm.append(create('h3', 'กำหนดหัวหน้าทีม'));
@@ -181,8 +191,9 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
         void run(choice.value, { member_id: memberId });
       };
       body.append(leaderForm);
+      if (!data.leaders.length) return;
     } else if (!data.can_manage) {
-      body.append(create('p', data.own_leader_id ? 'ผู้แนะนำร่วมทีม · ' + formatMemberCode(shopId,data.own_leader_id)
+      body.append(create('p', data.own_leader_id ? 'ผู้แนะนำร่วมทีม · รหัสหัวหน้าทีม ' + formatMemberCode(shopId,data.own_leader_id)
         : 'Promoter หลักของร้าน · Admin เป็นผู้กำหนดสิทธิ์หัวหน้าทีม'));
       return;
     }
