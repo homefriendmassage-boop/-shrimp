@@ -6,7 +6,7 @@
   <title>ระบบผู้แนะนำ (Promoter)</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="promoter-team.js?v=6"></script>
+  <script src="promoter-team.js?v=7"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" defer></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -39,6 +39,7 @@
     <p>บัญชีผู้แนะนำใช้แชร์ลิงก์ชวนเพื่อนและลงเล่นไม่ได้ การเปลี่ยนเป็นบัญชีผู้เล่นต้องให้ Admin เปลี่ยนสิทธิ์</p>
     <button class="btn bg-pink" id="acceptPromoterInvite" type="button" hidden>ยินยอมและเข้าทีม</button>
     <p class="feedback" id="promoterInviteStatus" role="status"></p>
+    <a id="promoterInvitePlayer" class="text-pink">ไปหน้าผู้เล่นของร้าน</a>
     <a id="promoterInviteAddFriend" class="text-pink" target="_blank" rel="noopener" hidden>เพิ่มเพื่อน LINE OA ของร้าน</a>
   </section>
   <div class="container" id="promoterContent">
@@ -212,20 +213,42 @@
       TEAM_INVITE_USED: 'ลิงก์เชิญนี้ถูกใช้แล้ว',
       TEAM_INVITE_EXPIRED: 'ลิงก์เชิญหมดอายุ กรุณาขอลิงก์ใหม่จากหัวหน้าทีม',
       TEAM_INVITE_INVALID: 'ลิงก์เชิญไม่ถูกต้อง',
+      INVITE_LOGIN_TIMEOUT: 'LINE ใช้เวลานานเกินไป กรุณาเปิดลิงก์ใหม่ หรือไปหน้าผู้เล่นของร้าน',
       LEGACY_MEMBERS_NOT_LINKED: 'ร้านยังจับคู่บัญชี LINE เดิมไม่ครบ กรุณาติดต่อ Admin เพื่อช่วยตรวจบัญชี',
       SHOP_LIFF_REQUIRED: 'กรุณาเปิดลิงก์ผ่าน LINE LIFF ของร้านเพื่อให้ระบบตรวจบัญชีเดิมได้',
       LINE_FRIEND_REQUIRED: 'กรุณาเพิ่มเพื่อน LINE OA ของร้านก่อน แล้วกดเข้าทีมอีกครั้ง'
     };
+
+    function invitePlayerUrl() {
+      const target = new URL('index.html', location.href);
+      target.searchParams.set('shop', currentShopId);
+      if (shopLogin) target.searchParams.set('shop_login', '1');
+      return target.href;
+    }
+
+    async function initInviteLiff(liffId) {
+      let timeout;
+      try {
+        await Promise.race([
+          liff.init({ liffId }),
+          new Promise((_, reject) => {
+            timeout = setTimeout(() => reject(new Error('INVITE_LOGIN_TIMEOUT')), 12000);
+          })
+        ]);
+      } finally { clearTimeout(timeout); }
+    }
 
     async function initPromoter() {
       const hasInvite = teamInviteId !== null;
       const invitePanel = byId('promoterSignupInvite');
       const content = byId('promoterContent');
       const status = byId('promoterInviteStatus');
+      const playerLink = byId('promoterInvitePlayer');
       if (hasInvite) {
         invitePanel.hidden = false;
         content.hidden = true;
-        status.textContent = 'กำลังตรวจคำเชิญ…';
+        status.textContent = 'กำลังเชื่อมต่อ LINE…';
+        playerLink.href = invitePlayerUrl();
       }
       try {
         const requested = params.get('shop_login') === '1' ||
@@ -233,9 +256,15 @@
         const channel = (hasInvite || requested) ? await fetchPlayerEntry(currentShopId, AbortSignal.timeout(6000)) : null;
         if ((requested && !channel?.player_liff_id) || (hasInvite && !channel)) throw new Error('SHOP_LOGIN_NOT_AVAILABLE');
         shopLogin = Boolean(channel?.player_liff_id);
-        await liff.init({ liffId: channel?.player_liff_id || APP_CONFIG.LIFF_ID_PLAYER });
+        const liffId = channel?.player_liff_id || APP_CONFIG.LIFF_ID_PLAYER;
+        if (hasInvite) {
+          playerLink.href = invitePlayerUrl();
+          await initInviteLiff(liffId);
+        } else await liff.init({ liffId });
         if (!liff.isLoggedIn()) {
           if (!hasInvite) { liff.login({ redirectUri: location.href }); return; }
+          if (liff.isInClient()) throw new Error('LINE_AUTH_INVALID');
+          status.textContent = 'กำลังเปิดหน้าเข้าสู่ระบบ LINE…';
           const redirect = new URL(location.pathname,location.origin);
           redirect.searchParams.set('shop', currentShopId);
           redirect.searchParams.set('team_invite', teamInviteId);
@@ -244,6 +273,7 @@
         }
 
         if (hasInvite) {
+          status.textContent = 'กำลังตรวจคำเชิญ…';
           const details = { invite_id: teamInviteId, shop_login: shopLogin };
           const preview = await callPromoterTeamApi(currentShopId, 'promoter_team_invite', 'preview', details);
           if (!preview.accepted) {
@@ -265,6 +295,10 @@
                   });
                   resolve();
                 } catch (error) {
+                  if (error.message === 'TEAM_INVITE_EXISTING_MEMBER') {
+                    location.replace(invitePlayerUrl());
+                    return;
+                  }
                   status.textContent = inviteErrors[error.message] || 'เข้าทีมไม่สำเร็จ กรุณาติดต่อหัวหน้าทีม';
                   if (error.message === 'LINE_FRIEND_REQUIRED' && channel.add_friend_url) {
                     const friendLink = byId('promoterInviteAddFriend');
@@ -316,6 +350,10 @@
         document.getElementById('qrCodeImg').src = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(refLink)}`;
         
       } catch (error) {
+        if (hasInvite && error.message === 'TEAM_INVITE_EXISTING_MEMBER') {
+          location.replace(invitePlayerUrl());
+          return;
+        }
         if (hasInvite && !invitePanel.hidden) status.textContent = inviteErrors[error.message] || 'เปิดคำเชิญไม่สำเร็จ กรุณาลองเปิดลิงก์ใหม่';
         else alert('เปิดหน้า Promoter ไม่สำเร็จ');
       }
