@@ -167,6 +167,8 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
     form.className = admin ? 'form-group' : 'withdraw-form';
     form.append(create('h3', admin ? 'จัดหรือย้ายลูกทีม' : 'เพิ่มลูกทีมหรือตั้งส่วนแบ่ง'));
     const member = field(form, 'รหัสสมาชิก Promoter', 'text', 'member');
+    member.placeholder = 'เช่น M0012';
+    form.append(create('p', 'ใช้รหัสจากหน้าบัญชีของสมาชิกในร้านนี้ ใส่เฉพาะ M0012 หรือรหัสเต็มของร้านก็ได้'));
     let leader;
     if (admin) {
       leader = create('select');
@@ -275,7 +277,7 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
       form.append(create('p', 'สำหรับคนใหม่ ตั้งส่วนแบ่งด้านบนแล้วสร้าง QR ได้เลย ช่องรหัสสมาชิกใช้กับสมาชิกเดิม'),
         issue, qr, output, expiry, copyInvite);
     }
-    form.append(create('p', 'สมาชิกเดิมต้องกดยินยอมเข้าทีม และให้ Admin อนุมัติ'));
+    form.append(create('p', 'สมาชิกเดิมต้องเป็น Promoter ที่ Active ก่อนส่งคำขอ แล้วจึงกดยินยอมและรอ Admin อนุมัติ'));
     form.append(button('ส่งคำขอหรือบันทึกส่วนแบ่งเดิม', null, 'submit'));
     form.onsubmit = event => {
       event.preventDefault();

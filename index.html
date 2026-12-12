@@ -614,13 +614,6 @@
       }
 
       currentShopId = urlParams.get('shop') || currentShopId;
-      if (urlParams.has('team_invite')) {
-        const target = new URL('promoter.html', location.href);
-        target.searchParams.set('shop', currentShopId);
-        target.searchParams.set('team_invite', urlParams.get('team_invite'));
-        location.replace(target.href);
-        return;
-      }
       if (urlParams.has('shop_liff_preview')) {
         await previewShopLiff(urlParams);
         return;
@@ -633,7 +626,9 @@
         const legacy = urlParams.get('legacy_login') === '1';
         if (nativeShopLiff && !explicitShopLogin && !legacy) {
           const target = new URL(playerEntryUrl(currentShopId, Object.fromEntries(urlParams), nativeShopLiff));
-          if (urlParams.has('withdraw_confirm')) target.searchParams.set('withdraw_confirm', urlParams.get('withdraw_confirm'));
+          for (const key of ['withdraw_confirm', 'team_invite']) {
+            if (urlParams.has(key)) target.searchParams.set(key, urlParams.get(key));
+          }
           location.replace(target.href);
           return;
         }
@@ -645,10 +640,20 @@
 
         if (!liff.isLoggedIn()) {
           const redirect = new URL(location.pathname, location.origin);
-          for (const key of ['shop', 'table', 'd', 'table_token', 'ref', 'shop_login', 'legacy_login', 'withdraw_confirm']) {
+          for (const key of ['shop', 'table', 'd', 'table_token', 'ref', 'shop_login', 'legacy_login', 'withdraw_confirm', 'team_invite']) {
             if (urlParams.has(key)) redirect.searchParams.set(key, urlParams.get(key));
           }
           liff.login({ redirectUri: redirect.href });
+          return;
+        }
+
+        // Complete the LIFF redirect before leaving its entry page.
+        if (urlParams.has('team_invite')) {
+          const target = new URL('promoter.html', location.href);
+          target.searchParams.set('shop', currentShopId);
+          target.searchParams.set('team_invite', urlParams.get('team_invite'));
+          if (useShopLogin) target.searchParams.set('shop_login', '1');
+          location.replace(target.href);
           return;
         }
 
