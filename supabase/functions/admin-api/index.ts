@@ -517,16 +517,23 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
   }
 
+  async function planFeatures(db, shopId) {
+    const result = await db.rpc('read_shop_plan_features', { p_shop: shopId });
+    if (result.error || !result.data) fail('SHOP_PLAN_UNAVAILABLE', 503);
+    return result.data;
+  }
+
   async function playerEntry(shopId) {
     if (!/^SHOP_[0-9]{3,24}$/.test(shopId)) fail('SHOP_INVALID');
     const db = database();
-    const [shop, runtime] = await Promise.all([
+    const [shop, runtime, features] = await Promise.all([
       db.from('shops').select('shop_name,status,line_oa_bot_uid,player_liff_override').eq('shop_id', shopId).maybeSingle(),
       db.from('shop_oa_runtime').select('line_oa_token').eq('shop_id', shopId).maybeSingle(),
+      planFeatures(db, shopId),
     ]);
     if (shop.error || runtime.error) fail('DATABASE_ERROR', 500);
     if (shop.data?.status !== 'active') fail('SHOP_NOT_AVAILABLE', 404);
-    const details = { ok: true, shop_name: shop.data.shop_name, add_friend_url: null, player_liff_id: shop.data.line_oa_bot_uid ? shopPlayerLiff(env, shopId, shop.data.player_liff_override) : null };
+    const details = { ok: true, share_enabled: features.tables, shop_name: shop.data.shop_name, add_friend_url: null, player_liff_id: shop.data.line_oa_bot_uid ? shopPlayerLiff(env, shopId, shop.data.player_liff_override) : null };
     const token = runtime.data?.line_oa_token?.trim();
     if (!token) return details;
 
@@ -584,7 +591,9 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       const shopId = typeof input.shop_id === 'string' ? input.shop_id.trim() : '';
       if (input.action === 'public_cash_board') {
         if (!/^SHOP_[0-9]{3,24}$/.test(shopId)) fail('SHOP_INVALID');
-        const result = await database().rpc('read_public_cash_board', { p_shop: shopId });
+        const db = database();
+        if (!(await planFeatures(db, shopId)).tables) fail('PLAN_TABLES_REQUIRED', 403);
+        const result = await db.rpc('read_public_cash_board', { p_shop: shopId });
         if (result.error) fail('BOARD_UNAVAILABLE', 500);
         if (!result.data) fail('SHOP_NOT_AVAILABLE', 404);
         return reply({ ok: true, board: result.data });
@@ -615,6 +624,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         claims = { ...identity, sub: mapping.data };
       }
       if (teamInvite) {
+        if (!(await planFeatures(db, shopId)).promoters) fail('PLAN_PROMOTERS_REQUIRED', 403);
         const { operation, invite_id, base_rate, tiers } = input;
         if (!['issue','preview','accept'].includes(operation) ||
             (operation === 'issue'
@@ -670,7 +680,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         let planQuery = db.from('platform_shop_plan_requests')
           .select('shop_id,plan_code,trial_started_at,trial_ends_at');
         if (!canInvite && shops.length) planQuery = planQuery.in('shop_id', shops.map(shop => shop.shop_id));
-        let billingQuery = db.from('platform_billing_state').select('shop_id,plan_code,paid_until');
+        let billingQuery = db.from('platform_current_billing_plans').select('shop_id,plan_code,paid_until');
         if (!canInvite && shops.length) billingQuery = billingQuery.in('shop_id', shops.map(shop => shop.shop_id));
         const [planRequests, paidPlans] = (canInvite || shops.length)
           ? await Promise.all([planQuery, billingQuery]) : [{ data: [] }, { data: [] }];
@@ -992,6 +1002,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return generation;
       };
       const resolveGuestTable = async (table, register = false) => {
+        if (!(await planFeatures(db, shopId)).tables) fail('PLAN_TABLES_REQUIRED', 403);
         const generation = await verifyGuestTableQr(table);
         const seat = await db.rpc('cash_table_guest_scan', {
           p_shop: shopId, p_table: table, p_day: input.table_day, p_generation: generation, p_uid: claims.sub,
@@ -1023,7 +1034,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             validTable = await resolveGuestTable(table);
             if (!validTable) tableError = 'GUEST_BILL_REQUIRED';
           } catch (error) {
-            if (!['TABLE_QR_EXPIRED','TABLE_QR_INVALID','TABLE_CLOSED'].includes(error.message)) throw error;
+            if (!['TABLE_QR_EXPIRED','TABLE_QR_INVALID','TABLE_CLOSED','PLAN_TABLES_REQUIRED'].includes(error.message)) throw error;
             tableError = error.message;
           }
         }
@@ -1076,6 +1087,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
 
       if (input.action === 'promoter_team') {
         const { operation, member_id, leader_id, base_rate, tiers, month, request_id } = input;
+        const canCreate = operation === 'assign' || operation === 'transfer' || operation === 'approve';
         const decision = ['consent','decline','approve','reject'].includes(operation);
         if (!['read','assign','remove','transfer'].includes(operation) && !decision) fail('TEAM_REQUEST_INVALID');
         if ((decision && (typeof request_id !== 'string' || !shopInviteIdPattern.test(request_id))) ||
@@ -1084,6 +1096,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             (operation === 'assign' && (!Number.isFinite(base_rate) || !Array.isArray(tiers) || tiers.length > 3))) {
           fail('TEAM_RATE_INVALID');
         }
+        if (canCreate && !(await planFeatures(db, shopId)).promoters) fail('PLAN_PROMOTERS_REQUIRED', 403);
         const result = await db.rpc('manage_promoter_team', {
           p_shop: shopId, p_actor: claims.sub, p_action: operation, p_member: decision ? request_id : member_id ?? null,
           p_leader: leader_id ?? null, p_base: base_rate ?? null, p_tiers: tiers ?? null, p_month: month ?? null,
@@ -1122,7 +1135,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             .eq('shop_id', shopId).eq('uid', claims.sub).eq('role', 'Promoter').eq('status', 'Active').maybeSingle();
           if (promoter.error) fail('DATABASE_ERROR', 500);
           if (!promoter.data) fail('PLAYER_ACCESS_REQUIRED', 403);
-          return reply({ ok: true, promoter: promoter.data, shop_name: shop.data.shop_name });
+          return reply({ ok: true, promoter: promoter.data, shop_name: shop.data.shop_name, referrals_enabled: (await planFeatures(db, shopId)).promoters });
         }
 
         const profile = await db.from('users').select(input.action === 'wallet_request' ? 'uid,role,status,member_id,credit_balance,commission_balance,display_name' : 'uid,role,status,member_id,credit_balance,commission_balance')
@@ -1188,7 +1201,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           const result = table === undefined
             ? await db.rpc('place_player_private_bet', params)
             : await db.rpc('place_guest_cash_table_bet', { ...params, p_table: table, p_day: input.table_day, p_staff: false, p_generation: generation });
-          if (['BET_MINIMUM','BET_WHOLE_HUNDREDS'].includes(result.error?.message)) fail(result.error.message, 409);
+          if (['BET_MINIMUM','BET_WHOLE_HUNDREDS','PLAN_TABLES_REQUIRED'].includes(result.error?.message)) fail(result.error.message, 409);
           if (result.error) fail('BET_UNAVAILABLE', 500);
           if (result.data?.code === 'BET_LIMIT') return reply({ ok: false, ...result.data }, 409);
           if (result.data?.code !== 'PLACED') fail(result.data?.code || 'BET_UNAVAILABLE', 409);
@@ -1406,6 +1419,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true });
       }
       if (input.action === 'access') {
+        if (staff.data.role === 'MC' && !(await planFeatures(db, shopId)).tables) fail('PLAN_TABLES_REQUIRED', 403);
         const picture = lineProfilePicture(claims.picture);
         if (picture) await db.from('users').update({ profile_pic: picture }).eq('shop_id', shopId).eq('uid', claims.sub);
         return reply({ ok: true, staff: staff.data, can_create_shop: await canCreateShop() });
@@ -1468,12 +1482,13 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           p_generation: null, p_shop: shopId, p_uid: claims.sub, p_round: input.round_id, p_id: input.bet_id, p_type: input.bet_type,
           p_amount: input.amount, p_table: input.table_no, p_day: tableDay(), p_staff: true,
         });
-        if (['BET_MINIMUM','BET_WHOLE_HUNDREDS'].includes(result.error?.message)) fail(result.error.message, 409);
+        if (['BET_MINIMUM','BET_WHOLE_HUNDREDS','PLAN_TABLES_REQUIRED'].includes(result.error?.message)) fail(result.error.message, 409);
         if (result.error) fail('BET_UNAVAILABLE', 500);
         if (result.data?.code !== 'PLACED') fail(result.data?.code || 'BET_UNAVAILABLE', 409);
         return reply({ ok: true, bet_id: result.data.bet_id });
       }
       if (input.action === 'table_bulk_create') {
+        if (!(await planFeatures(db, shopId)).tables) fail('PLAN_TABLES_REQUIRED', 403);
         if (!Number.isInteger(input.count) || input.count < 1 || input.count > 100 ||
             typeof input.cash_limit !== 'string' || !/^\d{1,9}(?:\.\d{1,2})?$/.test(input.cash_limit) ||
             Number(input.cash_limit) <= 0 || Number(input.cash_limit) > 999999999) fail('TABLE_RANGE_INVALID');
@@ -1485,6 +1500,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       }
       if (input.action === 'table_guest_manage') {
         const { table_no, operation, bill, name, guest, generation } = input;
+        if (['add','rotate'].includes(operation) && !(await planFeatures(db, shopId)).tables) fail('PLAN_TABLES_REQUIRED', 403);
         if (staff.data.role === 'Operator' && operation !== 'list') fail('ADMIN_REQUIRED', 403);
         if (typeof table_no !== 'string' || !/^\d{1,8}$/.test(table_no) ||
             !['list','add','edit','close','rotate'].includes(operation) ||
@@ -1504,6 +1520,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         const table = input.table_no;
         if (typeof table !== 'string' || !/^\d{1,8}$/.test(table)) fail('TABLE_INVALID');
         if (input.action === 'table_qr') {
+          if (!(await planFeatures(db, shopId)).tables) fail('PLAN_TABLES_REQUIRED', 403);
           const desk = await db.from('tables').select('cash_limit,is_open,is_hidden,qr_generation,parent_table_no').eq('shop_id', shopId).eq('table_no', table).maybeSingle();
           if (desk.error) fail('DATABASE_ERROR', 500);
           if (desk.data && (!desk.data.is_open || desk.data.is_hidden)) fail('TABLE_CLOSED', 409);
@@ -1559,6 +1576,11 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true, counts });
       }
       const spec = validateQuery(input, staff.data.role, shopId);
+      if (spec.table === 'tables' && spec.operation === 'insert' && !(await planFeatures(db, shopId)).tables) {
+        fail('PLAN_TABLES_REQUIRED', 403);
+      }
+      if (spec.table === 'users' && spec.operation === 'update' && input.values.role === 'Promoter'
+            && !(await planFeatures(db, shopId)).promoters) fail('PLAN_PROMOTERS_REQUIRED', 403);
       let query = db.from(spec.table);
       if (spec.operation === 'select') query = query.select(spec.columns);
       else if (spec.operation === 'insert') {

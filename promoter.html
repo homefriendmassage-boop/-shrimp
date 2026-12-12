@@ -6,7 +6,7 @@
   <title>ระบบผู้แนะนำ (Promoter)</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="promoter-team.js?v=11"></script>
+  <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" defer></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -214,6 +214,7 @@
       TEAM_INVITE_EXPIRED: 'ลิงก์เชิญหมดอายุ กรุณาขอลิงก์ใหม่จากหัวหน้าทีม',
       TEAM_INVITE_INVALID: 'ลิงก์เชิญไม่ถูกต้อง',
       TEAM_PROMOTER_STILL_ASSIGNED: 'บัญชีนี้ยังมีสังกัด กรุณาติดต่อ Admin ของร้าน',
+      PLAN_PROMOTERS_REQUIRED: 'ร้านนี้ต้องใช้แพ็กเกจ Pro เพื่อเปิดรับผู้แนะนำใหม่',
       TEAM_PROMOTER_CANNOT_JOIN: 'บัญชีนี้เป็น Promoter อยู่แล้ว จึงเข้าเป็นลูกทีมของผู้แนะนำคนอื่นไม่ได้',
       TEAM_REQUEST_EXISTS: 'คุณมีคำขอเข้าทีมค้างอยู่แล้ว กรุณาตรวจคำขอเดิมกับหัวหน้าทีมหรือ Admin',
       TEAM_INVITE_ALREADY_ON_TEAM: 'คุณอยู่ในทีมนี้แล้ว กรุณาเปิดหน้า Promoter จากหน้าหลักของร้าน',
@@ -361,6 +362,15 @@
         const team = mountPromoterTeam(byId('promoterTeamBody'), currentShopId, { shopLogin });
         teamPanel.hidden = false;
         teamPanel.addEventListener('toggle', () => { if (teamPanel.open) void team.load(); });
+
+        if (result.referrals_enabled === false) {
+          const notice = document.createElement('p');
+          notice.textContent = 'แพ็กเกจปัจจุบันหยุดรับค่าแนะนำจากบิลใหม่แล้ว คุณยังจัดการโบนัสคงเหลือและดูข้อมูลทีมได้';
+          const referralCard = referralLink.closest('.card');
+          referralCard.before(notice);
+          referralCard.hidden = true;
+          return;
+        }
 
         // สร้าง Link และ QR Code
         const refLink = await configuredPlayerEntryUrl(currentShopId, { ref: formatMemberCode(currentShopId, user.member_id) });

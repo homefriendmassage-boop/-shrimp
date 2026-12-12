@@ -9,7 +9,7 @@
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="./config.js?v=member-code-1"></script>
   <script src="./payment-ui.js?v=1"></script>
-  <script src="./platform-billing.js?v=qr-1"></script>
+  <script src="./platform-billing.js?v=plan-tiers-1"></script>
   <script src="./shop-rich-menu.js?v=shop-liff-settings-1"></script>
   <style>
     * { box-sizing: border-box; }
@@ -225,11 +225,13 @@
         <div id="billing-catalog" hidden>
           <p id="billing-plan"></p>
           <p id="billing-balance"></p>
+          <p id="billing-next-plan"></p>
           <h3>แพ็กเกจรายเดือน</h3>
-          <small>ต่อแพ็กเกจเดิมจะนับต่อจากวันครบกำหนด เมื่อเปลี่ยนแพ็กเกจจะเริ่มรอบใหม่ทันที</small>
+          <small>ต่อแพ็กเกจเดิมหรือลดแพ็กเกจจะเริ่มเมื่อรอบที่ชำระไว้ครบกำหนด หากอัปเกรดและยังไม่มีรอบชำระล่วงหน้า แพ็กเกจใหม่จะเริ่มทันทีและแทนที่รอบเดิม</small>
+          <p>เมื่อลดจาก Pro ระบบหยุดคิดค่าแนะนำจากบิลใหม่เมื่อรอบใหม่เริ่ม บิลเดิมยังตัดผลตามสิทธิ์เดิมและตรวจยอดค้างได้</p>
           <div id="billing-products-plan" class="billing-products"></div>
           <h3>ซื้อโควตาตรวจสลิป</h3>
-          <small>ใช้ 1 สิทธิ์เมื่อสลิปผ่านและเติมเครดิตสมาชิกสำเร็จ</small>
+          <small>หักโควตาแพ็กเกจก่อนใช้โควตาซื้อเพิ่มทุกครั้งที่ตรวจสลิปและเติมเครดิตสำเร็จ โควตาแพ็กเกจเริ่มใหม่ทุกรอบบิล ส่วนโควตาซื้อเพิ่มเก็บไว้ได้เมื่อเปลี่ยนแพ็กเกจ</small>
           <div id="billing-products-slips" class="billing-products"></div>
           <details id="billing-history-panel" hidden>
             <summary>ประวัติชำระเงิน</summary>
@@ -238,6 +240,7 @@
         </div>
         <div id="billing-checkout" hidden>
           <h3 id="billing-order"></h3>
+          <p id="billing-order-detail"></p>
           <p id="billing-method"></p>
           <p id="billing-name"></p>
           <div id="billing-qr" role="img" aria-label="QR พร้อมเพย์ตามยอดชำระ" hidden></div>
@@ -270,14 +273,8 @@
     const sourceShop = entryParams.get('shop');
     const saasShop = entryParams.get('saas_shop');
     const plan = byId('plan-code');
-    const plans = {
-      free: 'ทดลองใช้ 10 วัน ระบบสมาชิก เติมเงิน เปิดรอบ และตรวจสลิปฟรี 30 ครั้งตามแพ็กเกจ',
-      starter: 'ระบบสมาชิก Wallet รับเงินสดหรือโอน และจัดการงานประจำวัน',
-      basic: 'เพิ่มรายงานละเอียด จัดการแอดมินหลายคน แจ้งเตือนขั้นสูง และส่งออกรายงาน',
-      pro: 'รวมทุกฟังก์ชัน พร้อมรายงานวิเคราะห์ธุรกิจ การบริหารทีม และการตรวจสอบย้อนหลัง',
-    };
     plan.addEventListener('change', () => {
-      const detail = plans[plan.value];
+      const detail = platformPlanDetails[plan.value];
       byId('plan-details').textContent = detail ? detail + (plan.value === 'free'
         ? ' · เริ่มนับเมื่อเปิดร้าน · ไม่ต้องชำระเงิน' : ' · ชำระหลังส่งข้อมูลสมัครร้าน') : '';
     });

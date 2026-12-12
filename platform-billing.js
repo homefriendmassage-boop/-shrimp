@@ -1,3 +1,10 @@
+const platformPlanDetails = {
+  free: 'ทดลองใช้ 10 วัน พร้อมโควตาตรวจสลิป 30 ครั้ง',
+  starter: 'ออนไลน์ · สมาชิก, Wallet, ฝาก–ถอน, เปิดรอบและรายงานออนไลน์',
+  basic: 'ทุกอย่างใน Starter · เพิ่ม QR โต๊ะ, ลงยอดและแยกบิล, รับ–จ่ายเงินสด, MC, ลิงก์ชวนเพื่อนเข้าร้านและรายงานหน้าร้าน',
+  pro: 'ทุกอย่างใน Basic · เพิ่มลิงก์ติดตามผู้แนะนำ, ค่าแนะนำ, ทีมผู้แนะนำ, ส่วนแบ่งรายคน, โบนัสตามเป้าและรายงานทีม',
+};
+
 function createPlatformBilling(dialog, onPaid) {
   const byId = id => document.getElementById(id);
   const catalog = byId('billing-catalog');
@@ -66,6 +73,14 @@ function createPlatformBilling(dialog, onPaid) {
     feedback.textContent = messages[error.message] || 'ยืนยันผลไม่ได้ กรุณาตรวจสถานะแล้วลองอีกครั้ง';
   }
 
+  function planDetails(product) {
+    const detail = document.createElement('small');
+    const included = Number(product.monthly_slips);
+    const features = platformPlanDetails[product.sku] || '';
+    detail.textContent = features + (included > 0 ? ' · ตรวจสลิป ' + included.toLocaleString('th-TH') + ' ครั้งต่อรอบบิล' : '');
+    return detail;
+  }
+
   function productCard(product, data, preferred) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -78,7 +93,9 @@ function createPlatformBilling(dialog, onPaid) {
     const price = document.createElement('span');
     price.textContent = formatMoney(product.amount) + (product.kind === 'plan' ? '/เดือน' : '');
     button.append(title, price);
-    if (product.kind === 'slips') {
+    if (product.kind === 'plan') {
+      button.append(planDetails(product));
+    } else if (product.kind === 'slips') {
       const detail = document.createElement('small');
       detail.textContent = product.slip_credits.toLocaleString('th-TH') + ' สลิป · ฿' +
         (product.amount / product.slip_credits).toFixed(2) + '/สลิป';
@@ -101,8 +118,13 @@ function createPlatformBilling(dialog, onPaid) {
     byId('billing-plan').textContent = plan
       ? plan.label + ' · ' + (Date.parse(data.paid_until) > Date.now() ? 'ใช้ได้ถึง ' : 'ครบกำหนด ') + formatDate(data.paid_until)
       : data.requested_plan === 'free' ? 'แพ็กเกจ Free' : 'เลือกแพ็กเกจรายเดือน';
+    byId('billing-next-plan').textContent = data.next_plan && data.next_start
+      ? 'รอบถัดไป ' + (products.get(data.next_plan)?.label || data.next_plan) + ' เริ่ม ' + formatDate(data.next_start) : '';
     const balance = 'โควตาซื้อเพิ่มคงเหลือ ' + Number(data.slip_balance).toLocaleString('th-TH') + ' ครั้ง';
-    byId('billing-balance').textContent = balance + (data.trial_slips ? ' · โควตาทดลองเหลือ ' + data.trial_slips + ' ครั้ง' : '');
+    const includedBalance = plan && data.period_end
+      ? 'โควตาแพ็กเกจคงเหลือ ' + data.monthly_remaining.toLocaleString('th-TH') + ' ครั้ง ถึง ' + formatDate(data.period_end)
+      : data.requested_plan === 'free' && !plan ? 'โควตาทดลองคงเหลือ ' + data.trial_slips + ' ครั้ง' : '';
+    byId('billing-balance').textContent = [includedBalance, balance].filter(Boolean).join(' · ');
     for (const kind of ['plan', 'slips']) {
       byId('billing-products-' + kind).replaceChildren(...data.products
         .filter(product => product.kind === kind)
@@ -117,11 +139,10 @@ function createPlatformBilling(dialog, onPaid) {
     byId('billing-history-panel').hidden = !history.length;
     byId('billing-catalog').hidden = false;
     if (!data.available) (dialog.open ? feedback : catalogStatus).textContent = messages.BILLING_NOT_CONFIGURED;
-    else if (preferred && products.has(preferred)) await start(products.get(preferred), true);
   }
 
-  async function start(product, fromLoad = false) {
-    if (busy && !fromLoad) return;
+  async function start(product) {
+    if (busy) return;
     if (!dialog.open) {
       checkout.hidden = true;
       dialog.showModal();
@@ -135,6 +156,7 @@ function createPlatformBilling(dialog, onPaid) {
       resetSlip();
       const receiver = data.receiver;
       byId('billing-order').textContent = product.label + ' · ' + formatMoney(order.amount);
+      byId('billing-order-detail').replaceChildren(...(product.kind === 'plan' ? [planDetails(product)] : []));
       byId('billing-method').textContent = receiver.method === 'promptpay'
         ? 'พร้อมเพย์' + (receiver.bank ? ' · ' + receiver.bank : '') : receiver.bank;
       byId('billing-number').value = receiver.number;

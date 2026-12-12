@@ -17,6 +17,7 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
     ...details, promoter_portal: !admin, shop_login: shopLogin
   });
   const messages = {
+    PLAN_PROMOTERS_REQUIRED: 'ร้านนี้ต้องใช้แพ็กเกจ Pro เพื่อจัดทีมผู้แนะนำ',
     TEAM_PROMOTER_REQUIRED: 'กรุณาใช้รหัสสมาชิกที่มีสิทธิ์ Promoter และยัง Active ในร้านนี้',
     TEAM_LEADER_REQUIRED: 'ใช้บัญชี Promoter หลักของร้านที่ Active เพื่อจัดการทีม',
     TEAM_TRANSFER_SAME_LEADER: 'กรุณาเลือกหัวหน้าทีมปลายทางคนอื่น',

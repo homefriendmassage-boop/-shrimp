@@ -132,17 +132,21 @@ Deno.serve(async req => {
     const available = Boolean(receiver?.enabled && registration === "REGISTERED");
 
     if (input.action === "summary") {
-      const [products, plan, state, orders] = await Promise.all([
-        db.from("platform_billing_products").select("sku,label,kind,amount,slip_credits").order("amount"),
+      const [products, plan, state, orders, features] = await Promise.all([
+        db.from("platform_billing_products").select("sku,label,kind,amount,slip_credits,monthly_slips").order("amount"),
         db.from("platform_shop_plan_requests").select("plan_code,trial_ends_at").eq("shop_id", shop).maybeSingle(),
         db.from("platform_billing_state").select("plan_code,paid_until,slip_balance,trial_slips_used").eq("shop_id", shop).maybeSingle(),
         db.from("platform_billing_orders").select(orderFields).eq("shop_id", shop).order("created_at", { ascending: false }).limit(20),
+        db.rpc("read_shop_plan_features", { p_shop: shop }),
       ]);
-      if ([products, plan, state, orders].some(result => result.error)) return fail("BILLING_UNAVAILABLE", 503);
+      if ([products, plan, state, orders, features].some(result => result.error)) return fail("BILLING_UNAVAILABLE", 503);
       const trial = !state.data?.plan_code && Date.parse(plan.data?.trial_ends_at ?? "") > Date.now();
       return respond({
         available, products: products.data, requested_plan: plan.data?.plan_code ?? null,
-        current_plan: state.data?.plan_code ?? null, paid_until: state.data?.paid_until ?? null,
+        current_plan: features.data?.plan_code ?? null, paid_until: features.data?.paid_until ?? null,
+        period_end: features.data?.period_end ?? null,
+        monthly_remaining: features.data?.monthly_remaining ?? 0,
+        next_plan: features.data?.next_plan ?? null, next_start: features.data?.next_start ?? null,
         trial_slips: trial ? 30 - (state.data?.trial_slips_used ?? 0) : 0,
         slip_balance: state.data?.slip_balance ?? 0, orders: orders.data,
       });
