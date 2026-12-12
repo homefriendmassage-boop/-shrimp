@@ -7,7 +7,7 @@
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
   <script src="admin-api-client.js?v=guest-bills-1"></script>
-  <script src="promoter-team.js?v=9"></script>
+  <script src="promoter-team.js?v=10"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -471,7 +471,7 @@
           <div style="display: flex; gap: 10px;">
              <select id="selChangeRole" class="form-control" style="flex: 2; padding: 8px;" onchange="checkRoleChange()">
                <option value="Customer">Customer (ผู้เล่นทั่วไป)</option>
-               <option value="Promoter">Promoter (ผู้แนะนำ/ห้ามเล่น)</option>
+               <option value="Promoter">Promoter (ผู้แนะนำหลัก/หัวหน้าทีม)</option>
                <option value="Cashier">Cashier (แคชเชียร์บ่อ)</option>
                <option value="Operator">Operator (พนักงาน)</option>
                <option value="MC">MC (ดูสถานะรอบและตัดผลชั่งกุ้ง)</option>
@@ -1498,7 +1498,9 @@
             else if (role === 'Promoter') alert('อัปเดตเป็นผู้แนะนำแล้ว บัญชีนี้แนะนำเพื่อนได้และเข้าเล่นเกมไม่ได้');
             else alert('อัปเดตสิทธิ์สำเร็จ');
         } catch (error) {
-            alert('อัปเดตสิทธิ์ล้มเหลว: ' + error.message);
+            alert(error.message === 'TEAM_PROMOTER_STILL_ASSIGNED'
+              ? 'บัญชีนี้ยังเป็นผู้แนะนำร่วมทีม กรุณานำออกจากทีมก่อนตั้งเป็น Promoter หลักของร้าน'
+              : 'อัปเดตสิทธิ์ล้มเหลว: ' + error.message);
         } finally {
             button.disabled = false;
         }

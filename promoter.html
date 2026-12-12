@@ -6,7 +6,7 @@
   <title>ระบบผู้แนะนำ (Promoter)</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="promoter-team.js?v=9"></script>
+  <script src="promoter-team.js?v=10"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" defer></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -39,7 +39,7 @@
     <p>บัญชีผู้แนะนำใช้แชร์ลิงก์ชวนเพื่อนและลงเล่นไม่ได้ การเปลี่ยนเป็นบัญชีผู้เล่นต้องให้ Admin เปลี่ยนสิทธิ์</p>
     <button class="btn bg-pink" id="acceptPromoterInvite" type="button" hidden>ยินยอมและเข้าทีม</button>
     <p class="feedback" id="promoterInviteStatus" role="status"></p>
-    <a id="promoterInvitePlayer" class="text-pink">ไปหน้าผู้เล่นของร้าน</a>
+    <a id="promoterInvitePlayer" class="text-pink">กลับหน้าหลักของร้าน</a>
     <a id="promoterInviteAddFriend" class="text-pink" target="_blank" rel="noopener" hidden>เพิ่มเพื่อน LINE OA ของร้าน</a>
   </section>
   <div class="container" id="promoterContent">
@@ -213,6 +213,8 @@
       TEAM_INVITE_USED: 'ลิงก์เชิญนี้ถูกใช้แล้ว',
       TEAM_INVITE_EXPIRED: 'ลิงก์เชิญหมดอายุ กรุณาขอลิงก์ใหม่จากหัวหน้าทีม',
       TEAM_INVITE_INVALID: 'ลิงก์เชิญไม่ถูกต้อง',
+      TEAM_PROMOTER_STILL_ASSIGNED: 'บัญชีนี้ยังมีสังกัด กรุณาติดต่อ Admin ของร้าน',
+      TEAM_PROMOTER_CANNOT_JOIN: 'บัญชีนี้เป็น Promoter อยู่แล้ว จึงเข้าเป็นลูกทีมของผู้แนะนำคนอื่นไม่ได้',
       TEAM_REQUEST_EXISTS: 'คุณมีคำขอเข้าทีมค้างอยู่แล้ว กรุณาตรวจคำขอเดิมกับหัวหน้าทีมหรือ Admin',
       TEAM_INVITE_ALREADY_ON_TEAM: 'คุณอยู่ในทีมนี้แล้ว กรุณาเปิดหน้า Promoter จากหน้าหลักของร้าน',
       TEAM_LEADER_REQUIRED: 'ผู้ส่งคำเชิญไม่มีสิทธิ์หัวหน้าทีมในขณะนี้',
