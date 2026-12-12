@@ -834,3 +834,15 @@ test('new Promoter invitations verify the configured shop channel before accepti
     [uid, inviteId, 'accept_existing', true]
   ]);
 });
+
+test('Admin role changes to Promoter set independent status on the server', async () => {
+  const { handler, queries } = setup();
+  const patch = {
+    action: 'query', table: 'users', operation: 'update', columns: 'uid',
+    filters: [{ op: 'eq', column: 'uid', value: 'member' }]
+  };
+  assert.equal((await handler(request({ ...patch, values: { role: 'Promoter' } }))).status, 200);
+  assert.deepEqual(queries.at(-1).calls[0], ['update', { role: 'Promoter', promoter_team_only: false }]);
+  const unsafe = setup();
+  assert.equal((await unsafe.handler(request({ ...patch, values: { promoter_team_only: false } }))).status, 403);
+});

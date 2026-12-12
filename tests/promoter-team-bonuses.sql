@@ -331,3 +331,81 @@ begin
   assert (select leader_uid from shop_finance_private.current_promoter_team_assignments where shop_id=shop and promoter_uid=customer)=lead_uid;
 end;
 $leader_enrollment$;
+
+\ir ../supabase/migrations/20261212170000_automatic_store_promoter_leaders.sql
+
+do $automatic_leaders$
+declare
+  shop text := 'SHOP_F';
+  manager text := 'U'||repeat('a',32);
+  head text := 'U'||repeat('b',32);
+  other_head text := 'U'||repeat('c',32);
+  customer text := 'U'||repeat('d',32);
+  new_line text := 'U'||repeat('e',32);
+  token uuid;
+  request text;
+  denied boolean := false;
+begin
+  insert into shops (shop_id,status,shop_name) values(shop,'active','Independent promoters');
+  insert into system_settings values(shop,.02);
+  insert into users(shop_id,uid,member_id,role,status,display_name,commission_balance,referrer_uid) values
+    (shop,manager,'M0000','Admin','Active','admin',0,null),
+    (shop,head,'M0001','Customer','Active','head',0,null),
+    (shop,other_head,'M0002','Promoter','Active','other head',0,null);
+  insert into membership_applications(shop_id,line_uid,display_name,state,member_id)
+    values(shop,customer,'existing customer','Approved','M0003');
+
+  update users set role='Promoter',promoter_team_only=false where shop_id=shop and uid=head;
+  assert (public.manage_promoter_team(shop,head,'read',null,null,null,null,null,false)->>'can_manage')::boolean;
+  assert jsonb_array_length(public.manage_promoter_team(shop,manager,'read',null,null,null,null,null,true)->'leaders')=2;
+  assert not exists(select 1 from shop_finance_private.promoter_team_leaders where shop_id=shop);
+  assert public.manage_promoter_team(shop,manager,'assign','M0002','M0001',.01,'[]',null,true)->>'code'='TEAM_PROMOTER_CANNOT_JOIN';
+
+  token := (public.manage_promoter_signup_invite(shop,head,'issue',false,null,.01,'[]',null,null)->>'invite_id')::uuid;
+  assert token is not null;
+  assert public.manage_promoter_signup_invite(shop,other_head,'preview',false,token,null,null,null,null)->>'code'='TEAM_PROMOTER_CANNOT_JOIN';
+  assert public.manage_promoter_signup_invite(shop,other_head,'accept',false,token,null,null,null,null)->>'code'='TEAM_PROMOTER_CANNOT_JOIN';
+  assert public.manage_promoter_signup_invite(shop,customer,'accept',false,token,null,null,null,null)->>'request_state'='AwaitingApproval';
+  assert (select role from users where shop_id=shop and uid=customer)='Customer';
+  select id::text into request from shop_finance_private.promoter_team_requests where shop_id=shop and promoter_uid=customer;
+  assert public.manage_promoter_team(shop,manager,'approve',request,null,null,null,null,true)->>'state'='Approved';
+  assert (select role='Promoter' and promoter_team_only from users where shop_id=shop and uid=customer);
+  assert not (public.manage_promoter_team(shop,customer,'read',null,null,null,null,null,false)->>'can_manage')::boolean;
+  begin
+    update users set promoter_team_only=false where shop_id=shop and uid=customer;
+  exception when raise_exception then
+    denied := sqlerrm='TEAM_PROMOTER_STILL_ASSIGNED';
+  end;
+  assert denied;
+
+  token := (public.manage_promoter_signup_invite(shop,other_head,'issue',false,null,.01,'[]',null,null)->>'invite_id')::uuid;
+  assert public.manage_promoter_signup_invite(shop,customer,'accept',false,token,null,null,null,null)->>'code'='TEAM_PROMOTER_CANNOT_JOIN';
+  assert (public.manage_promoter_signup_invite(shop,new_line,'accept',false,token,null,null,'new',null)->>'accepted')::boolean;
+  assert (select promoter_team_only from users where shop_id=shop and uid=new_line);
+
+  insert into shop_finance_private.player_referral_days
+    values(shop,'transfer-customer',current_date,customer,clock_timestamp());
+  assert public.manage_promoter_team(shop,other_head,'transfer','M0003','M0002',null,null,null,false)->>'code'='TEAM_ADMIN_TRANSFER_REQUIRED';
+  assert public.manage_promoter_team(shop,head,'transfer','M0003','M0002',null,null,null,false)->>'state'='AwaitingConsent';
+  select id::text into request from shop_finance_private.promoter_team_requests
+    where shop_id=shop and promoter_uid=customer and state='AwaitingConsent';
+  assert public.manage_promoter_team(shop,manager,'approve',request,null,null,null,null,true)->>'code'='TEAM_CONSENT_REQUIRED';
+  assert public.manage_promoter_team(shop,head,'consent',request,null,null,null,null,false)->>'code'='TEAM_REQUEST_INVALID';
+  assert public.manage_promoter_team(shop,customer,'consent',request,null,null,null,null,false)->>'state'='AwaitingApproval';
+  assert (select leader_uid from shop_finance_private.current_promoter_team_assignments where shop_id=shop and promoter_uid=customer)=head;
+  assert public.manage_promoter_team(shop,other_head,'approve',request,null,null,null,null,false)->>'code'='TEAM_REQUEST_INVALID';
+  assert public.manage_promoter_team(shop,manager,'approve',request,null,null,null,null,true)->>'state'='Approved';
+  assert (select leader_uid from shop_finance_private.current_promoter_team_assignments where shop_id=shop and promoter_uid=customer)=other_head;
+  assert (select leader_uid from shop_finance_private.promoter_team_referrals where shop_id=shop and player_uid='transfer-customer')=head;
+  insert into shop_finance_private.player_referral_days
+    values(shop,'new-transfer-customer',current_date,customer,clock_timestamp());
+  assert (select leader_uid from shop_finance_private.promoter_team_referrals where shop_id=shop and player_uid='new-transfer-customer')=other_head;
+
+  assert public.manage_promoter_team(shop,manager,'remove','M0003',null,null,null,null,true)->>'code'='OK';
+  assert not (public.manage_promoter_team(shop,customer,'read',null,null,null,null,null,false)->>'can_manage')::boolean;
+  update users set role='Promoter',promoter_team_only=false where shop_id=shop and uid=customer;
+  assert (public.manage_promoter_team(shop,customer,'read',null,null,null,null,null,false)->>'can_manage')::boolean;
+  assert (select promoter_team_only from users where shop_id='SHOP_A' and uid='child');
+  assert (select sum(amount) from referral_wallet_entries)=2820;
+end;
+$automatic_leaders$;

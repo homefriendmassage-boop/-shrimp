@@ -1077,7 +1077,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       if (input.action === 'promoter_team') {
         const { operation, member_id, leader_id, base_rate, tiers, month, request_id } = input;
         const decision = ['consent','decline','approve','reject'].includes(operation);
-        if (!['read','assign','remove','enable','disable'].includes(operation) && !decision) fail('TEAM_REQUEST_INVALID');
+        if (!['read','assign','remove','transfer'].includes(operation) && !decision) fail('TEAM_REQUEST_INVALID');
         if ((decision && (typeof request_id !== 'string' || !shopInviteIdPattern.test(request_id))) ||
             [member_id, leader_id].some(id => id != null && (typeof id !== 'string' || !/^M[0-9]{4,19}$/.test(id))) ||
             (month != null && (typeof month !== 'string' || !/^[1-9]\d{3}-(?:0[1-9]|1[0-2])-01$/.test(month))) ||
@@ -1556,7 +1556,11 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           }
         }
         query = query.insert(rows);
-      } else if (spec.operation === 'update') query = query.update(input.values);
+      } else if (spec.operation === 'update') {
+        const values = spec.table === 'users' && input.values.role === 'Promoter'
+          ? { ...input.values, promoter_team_only: false } : input.values;
+        query = query.update(values);
+      }
       else query = query.delete();
       if (spec.operation !== 'insert') query = query.eq('shop_id', shopId);
       for (const f of spec.filters) query = query[f.op](f.column, f.value);
@@ -1585,6 +1589,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       if (input.single) query = query.single();
       const result = await query;
       if (result.error) {
+        if (result.error.message === 'TEAM_PROMOTER_STILL_ASSIGNED') fail('TEAM_PROMOTER_STILL_ASSIGNED', 409);
         if (result.error.message === 'COVERAGE_FUNDS_RESERVED') fail('COVERAGE_FUNDS_RESERVED', 409);
         if (result.error.message === 'ROUND_LOCKED') fail('ROUND_LOCKED', 409);
         if (result.error.message === 'ROUND_CANNOT_REOPEN') fail('ROUND_CANNOT_REOPEN', 409);
