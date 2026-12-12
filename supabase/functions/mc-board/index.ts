@@ -45,6 +45,9 @@ export function makeBoardHandler({ env, fetcher = fetch, createDb = createClient
 
   async function readBoard(input, shopId) {
     const db = database();
+    const features = await db.rpc('read_shop_plan_features', { p_shop: shopId });
+    if (features.error || !features.data) fail('BOARD_UNAVAILABLE', 500);
+    if (!features.data.tables) fail('PLAN_TABLES_REQUIRED', 403);
     if (input.action === 'unlock') {
       if (typeof input.password !== 'string' || input.password.length < 8 || input.password.length > 128) {
         fail('BOARD_PASSWORD_INVALID', 400);

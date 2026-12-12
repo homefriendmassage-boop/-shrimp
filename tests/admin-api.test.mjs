@@ -116,10 +116,11 @@ test('writes must have a target and use permitted fields and amounts', () => {
   assert.throws(() => validateQuery({ ...q, values: { credit_balance: 100 } }, 'Operator', 'SHOP_001'), /ADMIN_REQUIRED/);
 });
 
-function setup({ role = 'Admin', active = true, absent = false, aud = 'channel', exp = Date.now() / 1000 + 60, linked = true, shopStatus = 'active', brokenDb = false, rpc } = {}) {
+function setup({ role = 'Admin', active = true, absent = false, aud = 'channel', exp = Date.now() / 1000 + 60, linked = true, shopStatus = 'active', brokenDb = false, rpc, features = { tables: true, promoters: true } } = {}) {
   const queries = [];
   const env = name => ({ LINE_CHANNEL_ID_ADMIN: 'channel', SUPABASE_URL: 'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'server-only', WEB_ORIGIN: 'https://homefriendmassage-boop.github.io' })[name];
-  const createDb = () => ({ rpc, from(table) {
+  const createDb = () => ({ rpc: (name, args) => name === 'read_shop_plan_features'
+    ? Promise.resolve({ data: features }) : rpc?.(name, args), from(table) {
     const record = { table, calls: [] }; queries.push(record);
     const chain = {};
     for (const method of ['select', 'eq', 'neq', 'gte', 'lte', 'like', 'in', 'order', 'limit', 'insert', 'update', 'delete', 'single', 'maybeSingle']) {
@@ -228,7 +229,10 @@ test('player entry exposes only the requested active shop name and verified add-
   const lookedUp = [];
   const handler = makeHandler({
     env: name => ({ SUPABASE_URL: 'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'server-only', SHOP_PLAYER_LIFF_IDS: 'SHOP_001=12345-AbC' })[name],
-    createDb: () => ({ from(table) {
+    createDb: () => ({ rpc: async (name, { p_shop }) => {
+      assert.equal(name, 'read_shop_plan_features');
+      return { data: { tables: p_shop !== 'SHOP_004' } };
+    }, from(table) {
       let shop;
       return {
         select() { return this; },
@@ -247,10 +251,10 @@ test('player entry exposes only the requested active shop name and verified add-
   });
   const entry = shop_id => handler(request({ action: 'player_entry', shop_id }, { authorization: '' }));
   assert.deepEqual(await (await entry('SHOP_000')).json(), {
-    ok: true, shop_name: 'Demo', add_friend_url: 'https://line.me/R/ti/p/%40demo', player_liff_id: null,
+    ok: true, share_enabled: true, shop_name: 'Demo', add_friend_url: 'https://line.me/R/ti/p/%40demo', player_liff_id: null,
   });
   assert.deepEqual(await (await entry('SHOP_001')).json(), {
-    ok: true, shop_name: 'One', add_friend_url: 'https://line.me/R/ti/p/%40one', player_liff_id: '12345-AbC',
+    ok: true, share_enabled: true, shop_name: 'One', add_friend_url: 'https://line.me/R/ti/p/%40one', player_liff_id: '12345-AbC',
   });
   assert.equal((await (await entry('SHOP_002')).json()).add_friend_url, null);
   assert.equal((await entry('SHOP_003')).status, 404);
@@ -734,6 +738,7 @@ test('promoter team routes use the verified actor and the matching LINE channel'
       return Response.json({ sub: 'verified-account', aud, exp: Date.now() / 1000 + 60 });
     },
     createDb: () => ({ async rpc(name, args) {
+      if (name === 'read_shop_plan_features') return { data: { promoters: true } };
       calls.push({ name, ...args });
       return { data: { code: 'OK' } };
     } })
@@ -810,6 +815,7 @@ test('new Promoter invitations verify the configured shop channel before accepti
         return chain;
       },
       async rpc(name, args) {
+        if (name === 'read_shop_plan_features') return { data: { promoters: true } };
         assert.equal(name, 'manage_promoter_signup_invite');
         calls.push(args);
         return { data: { code: 'OK', requires_approval: existing } };
@@ -845,4 +851,15 @@ test('Admin role changes to Promoter set independent status on the server', asyn
   assert.deepEqual(queries.at(-1).calls[0], ['update', { role: 'Promoter', promoter_team_only: false }]);
   const unsafe = setup();
   assert.equal((await unsafe.handler(request({ ...patch, values: { promoter_team_only: false } }))).status, 403);
+});
+
+
+test('Starter denies new table setup and Basic denies new Promoter roles', async () => {
+  const starter = setup({ features: { tables: false, promoters: false } });
+  const table = await starter.handler(request({ action: 'table_bulk_create', count: 2, cash_limit: '1000' }));
+  assert.equal((await table.json()).code, 'PLAN_TABLES_REQUIRED');
+  const basic = setup({ features: { tables: true, promoters: false } });
+  const promoter = await basic.handler(request({ action: 'query', table: 'users', operation: 'update', columns: 'uid',
+    filters: [{ op: 'eq', column: 'uid', value: 'member' }], values: { role: 'Promoter' } }));
+  assert.equal((await promoter.json()).code, 'PLAN_PROMOTERS_REQUIRED');
 });

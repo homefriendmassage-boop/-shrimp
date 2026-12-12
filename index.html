@@ -251,7 +251,7 @@
     </div>
 
     <div class="player-quick-actions">
-      <button id="playerShareOpen" class="player-entry-action" type="button" aria-haspopup="dialog">ชวนเพื่อน</button>
+      <button id="playerShareOpen" class="player-entry-action" type="button" aria-haspopup="dialog" hidden>ชวนเพื่อน</button>
       <a id="playerOaChat" class="player-entry-action player-entry-add" target="_blank" rel="noopener" hidden>แชตกับแอดมิน</a>
     </div>
     <dialog id="playerShareDialog" aria-labelledby="playerShareTitle">
@@ -485,6 +485,7 @@
 
     function showPlayerEntryDetails(entry) {
       if (!entry) return;
+      document.getElementById('playerShareOpen').hidden = entry.share_enabled === false;
       const chat = document.getElementById('playerOaChat');
       entryShopName = typeof entry.shop_name === 'string' ? entry.shop_name : '';
       updatePlayerPageTitle();
