@@ -86,7 +86,13 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
 
   function render(data) {
     body.replaceChildren();
-    const pending = data.requests ?? [];
+    // The old database attaches members immediately. Never submit a team
+    // change from this page until the consent-enabled response is available.
+    if (!Array.isArray(data.requests)) {
+      body.append(create('p', 'ระบบทีมกำลังรออัปเดตขั้นตอนยินยอม กรุณาติดต่อ Admin ของร้าน'));
+      return;
+    }
+    const pending = data.requests;
     if (pending.length) body.append(create('h3', 'คำขอเข้าทีม'));
     for (const invite of pending) {
       const card = create('div');
