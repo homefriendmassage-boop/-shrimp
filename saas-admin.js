@@ -1,4 +1,12 @@
 const planLabels = { free: 'Free', starter: 'Starter', basic: 'Basic', pro: 'Pro' };
+const standardMonthlyPrices = { starter: 990, basic: 1490, pro: 2490 };
+
+export function saasPlanLabel(code) {
+  if (code === 'free') return 'Free · ฿0 (ทดลองใช้)';
+  if (!Object.hasOwn(planLabels, code)) return 'ยังไม่มีแพ็กเกจ';
+  const amount = standardMonthlyPrices[code];
+  return planLabels[code] + ' · ฿' + Number(amount).toLocaleString('th-TH') + '/เดือน';
+}
 
 export function filterSaasShops(entries, status, plan) {
   return entries.filter(shop => {
@@ -56,10 +64,10 @@ export async function mountSaasAdmin() {
       <label>แพ็กเกจ
         <select id="shop-plan">
           <option value="">ทุกแพ็กเกจ</option>
-          <option value="free">Free</option>
-          <option value="starter">Starter</option>
-          <option value="basic">Basic</option>
-          <option value="pro">Pro</option>
+          <option value="free">${saasPlanLabel('free')}</option>
+          <option value="starter">${saasPlanLabel('starter')}</option>
+          <option value="basic">${saasPlanLabel('basic')}</option>
+          <option value="pro">${saasPlanLabel('pro')}</option>
           <option value="none">ยังไม่มีแพ็กเกจ</option>
         </select>
       </label>
@@ -132,7 +140,10 @@ export async function mountSaasAdmin() {
       const settings = document.createElement('a');
       settings.href = 'shop-create.html?saas_shop=' + encodeURIComponent(shop.shop_id);
       settings.textContent = 'รายละเอียดการเปิด–ปิดระบบ';
-      actions.append(control, settings);
+      const notices = document.createElement('a');
+      notices.href = settings.href + '&notice=1';
+      notices.textContent = 'ตั้งแจ้งเตือน LINE';
+      actions.append(control, settings, notices);
       row.append(details, actions);
       shops.append(row);
     }

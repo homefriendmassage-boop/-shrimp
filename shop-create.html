@@ -278,6 +278,8 @@
     let ownerShop = null;
     const sourceShop = entryParams.get('shop');
     const saasShop = entryParams.get('saas_shop');
+    const openNoticeOnLoad = entryParams.get('notice') === '1';
+    let noticeOpened = false;
     const plan = byId('plan-code');
     plan.addEventListener('change', () => {
       const detail = platformPlanDetails[plan.value];
@@ -620,7 +622,7 @@
         });
         return ' · ' + names[shop.current_plan] + (Date.parse(shop.paid_until) > Date.now() ? ' ถึง ' : ' ครบกำหนด ') + date + ' น.';
       }
-      if (!Object.hasOwn(plans, shop.requested_plan)) return '';
+      if (!Object.hasOwn(platformPlanDetails, shop.requested_plan)) return '';
       if (shop.requested_plan !== 'free') return ' · แพ็กเกจที่ขอ ' + shop.requested_plan.toUpperCase();
       if (!shop.trial_ends_at) return ' · Free 10 วัน เริ่มเมื่อเปิดร้าน';
       const date = new Date(shop.trial_ends_at).toLocaleString('th-TH', {
@@ -700,7 +702,6 @@
         const matching = (data.platform_shops ?? []).filter(shop => shop.shop_id === saasShop);
         if (!matching.length) platform.textContent = 'ไม่พบร้านนี้';
         for (const shop of matching) {
-          mountShopRichMenu(shop, request, true);
           const active = String(shop.status).toLowerCase() === 'active';
           const row = appendRow(platform, shop.shop_name + ' · ' + shop.shop_id,
             (active ? 'เปิดบริการ' : 'ปิดบริการ') + ' · ' +
@@ -751,7 +752,11 @@
           notice.style.marginTop = '8px';
           notice.textContent = 'ตั้งผู้รับแจ้งเตือน LINE';
           notice.addEventListener('click', () => openNoticeSettings(shop));
-          row.append(notice);
+          row.prepend(notice);
+          if (openNoticeOnLoad && !noticeOpened) {
+            noticeOpened = true;
+            openNoticeSettings(shop);
+          }
           addControl(row, shop, 'line_notifications_enabled', !shop.line_notifications_enabled,
             shop.line_notifications_enabled ? 'ปิดการแจ้งเตือน LINE' : 'เปิดการแจ้งเตือน LINE');
           addControl(row, shop, 'live_enabled', !shop.live_enabled, shop.live_enabled ? 'ปิดเมนู LIVE สด' : 'เปิดเมนู LIVE สด');
@@ -759,6 +764,7 @@
         }
         byId('title').textContent = 'รายละเอียดการเปิด–ปิดระบบ';
         byId('platform-panel').hidden = false;
+        for (const shop of matching) mountShopRichMenu(shop, request, true);
       }
     }
 
@@ -766,7 +772,7 @@
       const params = staffInvite !== null ? { staff_invite: staffInvite }
         : invite !== null ? { shop_invite: invite }
           : { shop_portal: '1', ...(sourceShop ? { shop: sourceShop } : {}),
-            ...(saasShop ? { saas_shop: saasShop } : {}) };
+            ...(saasShop ? { saas_shop: saasShop } : {}), ...(openNoticeOnLoad ? { notice: '1' } : {}) };
       return liffLink(APP_CONFIG.LIFF_ID_ADMIN, params);
     }
 
