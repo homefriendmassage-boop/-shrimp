@@ -2986,7 +2986,7 @@
     let guestPanelVersion = 0;
     let guestScanTimer;
     const guestErrors = {
-      GUEST_BILLS_UNSETTLED: 'กรุณารอผลและเคลียร์ยอดให้ครบก่อน',
+      GUEST_BILLS_UNSETTLED: 'ยังมีบิลรอผลหรือยอดค้าง กรุณาเคลียร์ยอดโต๊ะและบิลย่อยให้ครบก่อน',
       GUEST_BILL_REQUIRED: 'กรุณาเลือกบิลผู้เล่นก่อนลงยอด',
       GUEST_BILL_NOT_FOUND: 'บิลนี้ปิดแล้วหรือไม่อยู่ในโต๊ะที่เลือก',
       GUEST_SCAN_NOT_FOUND: 'รายการสแกนนี้ถูกจับคู่แล้วหรือหมดอายุ',
@@ -3069,7 +3069,7 @@
         tools.append(button(currentUserRole === 'Operator' ? 'ดู QR' : 'ดู / พิมพ์ QR',
           () => showQrCode(physical.table_no, true, deskName(physical))));
         if (canManageGuests) tools.append(button('เปลี่ยนลูกค้า · ออก QR ใหม่', async () => {
-            if (confirm('ยกเลิก QR เดิมของโต๊ะนี้และออก QR ใหม่?') &&
+            if (confirm('ปิดบิลที่เคลียร์ยอดแล้ว ล้างรายชื่อ LINE บนโต๊ะนี้ และออก QR ใหม่ใช่ไหม?') &&
                 await changes({ operation:'rotate' }, null) && physical.is_open && selectedTable === physical.table_no && currentShopId === shop) {
               await showQrCode(physical.table_no, true, deskName(physical));
             }
