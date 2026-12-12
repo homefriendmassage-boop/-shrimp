@@ -188,6 +188,11 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
     }
 
     if (!editingCurrentMonth) return;
+    if (admin || !data.can_manage) {
+      const exits = create('div');
+      body.append(exits);
+      mountPromoterExits(exits, shopId, { admin, shopLogin, leaders: data.leaders });
+    }
     if (admin) {
       body.append(create('h3', 'หัวหน้าทีมที่เปิดใช้งาน'));
       if (data.leaders.length) {
@@ -318,4 +323,158 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
   }
 
   return { load: () => run() };
+}
+
+function mountPromoterExits(panel, shopId, { admin, shopLogin, leaders }) {
+  const request = (operation, details = {}) => callPromoterTeamApi(shopId, 'promoter_exit', operation, {
+    ...details, promoter_portal: !admin, shop_login: shopLogin
+  });
+  const money = amount => Number(amount).toLocaleString('th-TH', { style: 'currency', currency: 'THB' });
+  const memberLabel = member => [member.name, formatMemberCode(shopId, member.member_id)].filter(Boolean).join(' · ');
+  const create = (tag, label) => {
+    const element = document.createElement(tag);
+    element.textContent = label || '';
+    return element;
+  };
+  const status = create('p');
+  status.setAttribute('role', 'status');
+  const content = create('div');
+  panel.append(status, content);
+  const messages = {
+    EXIT_BALANCE_CHANGED: 'ยอดโบนัสเปลี่ยนแล้ว กรุณาโหลดยอดล่าสุดและตรวจอีกครั้ง',
+    EXIT_WITHDRAWAL_PENDING: 'ยังมีรายการถอนโบนัสค้าง กรุณาจัดการให้เสร็จก่อนอนุมัติ',
+    EXIT_ROUND_OPEN: 'รอให้รอบปัจจุบันปิดรับยอดก่อนอนุมัติ',
+    EXIT_BILLS_PENDING: 'ยังมีบิลที่เกี่ยวข้องรอตัดผล กรุณาตัดผลก่อนอนุมัติ',
+    EXIT_TEAM_CHANGED: 'หัวหน้าทีมล่าสุดเปลี่ยนแล้ว กรุณาปฏิเสธคำขอเดิมและให้สมาชิกส่งใหม่',
+    EXIT_NO_RECIPIENT: 'หัวหน้าทีมล่าสุดไม่พร้อมรับยอด กรุณาติดต่อ Admin',
+    EXIT_MEMBER_REQUEST_PENDING: 'ทีมนี้มีคำขอกลับเป็นผู้เล่นค้าง กรุณาจัดการคำขอก่อนปิดทีม',
+    EXIT_TEAM_NOT_EMPTY: 'ให้ลูกทีมยินยอมและย้ายทีมครบก่อนปิดทีม',
+    EXIT_TRANSFER_INVALID: 'ยอดโอนรวมต้องตรงกับยอดโบนัสคงเหลือ และผู้รับต้องเป็นหัวหน้าทีมที่ยัง Active',
+    EXIT_ROUTES_REQUIRED: 'กรุณาระบุหัวหน้าทีมผู้รับช่วงลูกค้าเดิมให้ครบ'
+  };
+  let busy = false;
+  const button = (label, action) => {
+    const element = create('button', label);
+    element.type = 'button';
+    element.className = 'btn ' + (admin ? 'btn-outline' : 'bg-pink');
+    element.onclick = async () => {
+      if (busy) return;
+      busy = true;
+      element.disabled = true;
+      status.textContent = '';
+      try {
+        await action();
+      } catch (error) {
+        status.textContent = messages[error.message] || 'ดำเนินการไม่สำเร็จ กรุณาลองใหม่';
+      } finally {
+        busy = false;
+        element.disabled = false;
+      }
+    };
+    return element;
+  };
+
+  async function load() {
+    const data = await request('read');
+    content.replaceChildren();
+    if (!admin) {
+      if (data.pending) {
+        content.append(create('p', 'ส่งคำขอกลับเป็นผู้เล่นแล้ว รอ Admin ตรวจสอบ'));
+      } else if (data.leader) {
+        content.append(create('p', 'โบนัสคงเหลือ ' + money(data.balance) + ' · ผู้รับยอดคืน ' + memberLabel(data.leader)),
+          button('ขอกลับเป็นผู้เล่น', async () => {
+            if (!confirm('หากต้องการถอนโบนัส ให้ถอนตามกติกาก่อนส่งคำขอ เมื่อ Admin อนุมัติ ยอดที่เหลือทั้งหมดจะคืนให้ '
+              + memberLabel(data.leader) + ' ยืนยันส่งคำขอหรือไม่?')) return;
+            await request('submit', { expected_balance: Number(data.balance) });
+            await load();
+          }));
+      } else {
+        content.append(create('p', 'กรุณาติดต่อ Admin เพื่อตรวจสอบหัวหน้าทีมล่าสุดก่อนขอกลับเป็นผู้เล่น'));
+      }
+      return;
+    }
+    for (const item of data.requests) {
+      const card = create('div');
+      const details = { request_id: item.id, expected_balance: Number(item.balance) };
+      card.append(create('p', memberLabel(item) + ' · คืนโบนัส ' + money(item.balance)
+        + ' ให้ ' + memberLabel({ member_id: item.leader_id, name: item.leader_name })),
+        button('อนุมัติกลับเป็นผู้เล่น', async () => {
+          if (!confirm('อนุมัติและคืนยอด ' + money(item.balance) + ' ให้หัวหน้าทีม?')) return;
+          await request('approve', details);
+          await load();
+          status.textContent = 'อนุมัติแล้ว';
+        }),
+        button('ปฏิเสธคำขอ', async () => {
+          if (!confirm('ปฏิเสธคำขอกลับเป็นผู้เล่นของสมาชิกนี้?')) return;
+          await request('reject', details);
+          await load();
+          status.textContent = 'ปฏิเสธคำขอแล้ว';
+        }));
+      content.append(card);
+    }
+    if (!data.requests.length) content.append(create('p', 'ยังไม่มีคำขอกลับเป็นผู้เล่น'));
+  }
+
+  panel.prepend(create('h3', admin ? 'คำขอกลับเป็นผู้เล่น' : 'กลับเป็นผู้เล่น'));
+  panel.append(button('โหลดยอดล่าสุด', load));
+  if (admin && leaders.length) {
+    const closure = create('div');
+    const result = create('div');
+    const leaderSelect = create('select');
+    leaderSelect.className = 'form-control';
+    leaderSelect.setAttribute('aria-label', 'หัวหน้าทีมที่จะปิดทีม');
+    leaderSelect.append(new Option('เลือกหัวหน้าทีม', ''), ...leaders.map(leader => new Option(memberLabel(leader), leader.member_id)));
+    closure.append(create('h3', 'ปิดทีมและเปลี่ยนหัวหน้าทีมเป็นผู้เล่น'), leaderSelect,
+      button('ตรวจยอดและลูกค้าเดิม', async () => {
+        const memberId = leaderSelect.value;
+        result.replaceChildren();
+        if (!memberId) return;
+        const preview = await request('read', { member_id: memberId });
+        result.append(create('p', 'โบนัสคงเหลือ ' + money(preview.balance)));
+        if (preview.has_members) {
+          result.append(create('p', messages.EXIT_TEAM_NOT_EMPTY));
+          return;
+        }
+        const destinations = leaders.filter(leader => leader.member_id !== memberId);
+        const routes = new Map();
+        const transfers = new Map();
+        const uniqueMembers = new Map(preview.routes.map(row => [row.member_id, row]));
+        for (const row of uniqueMembers.values()) {
+          const label = create('label', 'ผู้รับช่วงลูกค้าเดิมของ ' + memberLabel(row));
+          const choice = create('select');
+          choice.className = 'form-control';
+          choice.append(new Option('เลือกผู้รับช่วง', ''), ...destinations.map(leader => new Option(memberLabel(leader), leader.member_id)));
+          label.append(choice);
+          result.append(label);
+          routes.set(row.member_id, choice);
+        }
+        if (Number(preview.balance) > 0) {
+          for (const destination of destinations) {
+            const label = create('label', 'ยอดโบนัสที่โอนให้ ' + memberLabel(destination));
+            const amount = create('input');
+            amount.className = 'form-control';
+            amount.type = 'number';
+            amount.min = '0';
+            amount.step = '0.01';
+            label.append(amount);
+            result.append(label);
+            transfers.set(destination.member_id, amount);
+          }
+        }
+        result.append(button('ยืนยันปิดทีมและเปลี่ยนเป็นผู้เล่น', async () => {
+          const amounts = Object.fromEntries(Array.from(transfers, ([id, element]) => [id, Number(element.value)])
+            .filter(([, amount]) => amount !== 0));
+          const successors = Object.fromEntries(Array.from(routes, ([id, element]) => [id, element.value]));
+          if (!confirm('ยืนยันผู้รับช่วงและโอนโบนัส ' + money(preview.balance) + ' พร้อมเปลี่ยนสิทธิ์เป็นผู้เล่น?')) return;
+          await request('close_team', { member_id: memberId, expected_balance: Number(preview.balance),
+            routes: successors, transfers: amounts });
+          Array.from(leaderSelect.options).find(option => option.value === memberId)?.remove();
+          result.replaceChildren();
+          status.textContent = 'ปิดทีมและเปลี่ยนสิทธิ์แล้ว';
+        }));
+      }), result);
+    leaderSelect.onchange = () => result.replaceChildren();
+    panel.append(closure);
+  }
+  void load().catch(() => { status.textContent = 'ข้อมูลคำขอกลับเป็นผู้เล่นยังเปิดไม่ได้'; });
 }

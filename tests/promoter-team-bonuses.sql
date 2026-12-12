@@ -409,3 +409,78 @@ begin
   assert (select sum(amount) from referral_wallet_entries)=2820;
 end;
 $automatic_leaders$;
+
+create table public.topup_requests (shop_id text,uid text,type text,status text);
+alter table shop_finance_private.player_referral_days add primary key(shop_id,player_uid,business_day);
+\ir ../supabase/migrations/20261212190000_promoter_exit_handover.sql
+
+do $promoter_exit$
+declare
+  shop text := 'SHOP_EXIT';
+  exit_request uuid;
+  old_bill uuid := gen_random_uuid();
+  new_bill uuid := gen_random_uuid();
+  after_exit_bill uuid := gen_random_uuid();
+  first_claim timestamptz := clock_timestamp()-interval '1 hour';
+  denied boolean := false;
+begin
+  insert into shops values(shop,'active');
+  insert into system_settings values(shop,.02);
+  insert into users(shop_id,uid,member_id,role,status,commission_balance,promoter_team_only)
+  values (shop,'manager','M0001','Admin','Active',0,false),(shop,'retiring','M0002','Promoter','Active',80,false),
+    (shop,'next','M0003','Promoter','Active',0,false),(shop,'child','M0004','Promoter','Active',0,true),
+    (shop,'player','M0005','Customer','Active',0,false),(shop,'stranger','M0006','Customer','Active',0,false);
+  insert into shop_finance_private.promoter_team_assignments
+    values (shop,'child',first_claim-interval '1 day','retiring',.01);
+  insert into shop_finance_private.player_referral_days values(shop,'player',current_date-1,'child',first_claim);
+  begin
+    update users set role='Customer' where shop_id=shop and uid='retiring';
+  exception when raise_exception then
+    denied := sqlerrm='PROMOTER_EXIT_REQUIRED';
+  end;
+  assert denied;
+  assert public.manage_promoter_exit(shop,'manager','close_team',true,'M0002',null,80,'{"M0004":"M0003"}','{"M0003":80}')->>'code'='EXIT_TEAM_NOT_EMPTY';
+  insert into shop_finance_private.promoter_team_assignments values (shop,'child',clock_timestamp(),'next',.005);
+  insert into rounds values(shop,'old','Closed',null);
+  insert into bets values(shop,old_bill,'player','old',1000,clock_timestamp(),true,'child','Win','private',false,false,100);
+  assert public.manage_promoter_exit(shop,'manager','close_team',true,'M0002',null,80,'{"M0004":"M0003"}','{"M0003":80}')->>'code'='EXIT_BILLS_PENDING';
+  update rounds set status='Ended' where shop_id=shop and round_id='old';
+  assert (select team_leader_uid from referral_commission_credits where bet_id=old_bill)='retiring';
+  assert public.manage_promoter_exit(shop,'manager','close_team',true,'M0002',null,90,'{}','{"M0003":90}')->>'code'='EXIT_ROUTES_REQUIRED';
+  assert public.manage_promoter_exit(shop,'manager','close_team',true,'M0002',null,90,'{"M0004":"M0003"}','{"M0003":90}')->>'code'='OK';
+  assert (select role='Customer' and commission_balance=0 from users where shop_id=shop and uid='retiring');
+  assert (select commission_balance from users where shop_id=shop and uid='next')=90;
+
+  insert into rounds values(shop,'new','Closed',null);
+  insert into bets values(shop,new_bill,'player','new',1000,clock_timestamp(),true,'child','Win','private',false,false,100);
+  update rounds set status='Ended' where shop_id=shop and round_id='new';
+  assert (select team_leader_uid='next' and team_leader_amount=10 from referral_commission_credits where bet_id=new_bill);
+  assert (select commission_balance from users where shop_id=shop and uid='child')=20;
+
+  assert public.manage_promoter_exit(shop,'child','submit',false,null,null,20,null,null)->>'code'='OK';
+  assert (select role='Promoter' from users where shop_id=shop and uid='child');
+  select id into exit_request from shop_finance_private.promoter_exits where shop_id=shop and promoter_uid='child';
+  insert into topup_requests values(shop,'child','ถอนโบนัส','Pending');
+  assert public.manage_promoter_exit(shop,'manager','approve',true,null,exit_request,20,null,null)->>'code'='EXIT_WITHDRAWAL_PENDING';
+  delete from topup_requests where shop_id=shop;
+  assert public.manage_promoter_exit(shop,'manager','approve',true,null,exit_request,19,null,null)->>'code'='EXIT_BALANCE_CHANGED';
+  assert public.manage_promoter_exit(shop,'manager','approve',true,null,exit_request,20,null,null)->>'code'='OK';
+  assert public.manage_promoter_exit(shop,'manager','approve',true,null,exit_request,20,null,null)->>'code'='EXIT_INVALID';
+  assert (select role='Customer' and commission_balance=0 from users where shop_id=shop and uid='child');
+  assert (select commission_balance from users where shop_id=shop and uid='next')=120;
+
+  perform public.claim_daily_player_referral(shop,'player','M0004');
+  perform public.claim_daily_player_referral(shop,'stranger','M0004');
+  assert exists(select 1 from shop_finance_private.player_referral_days where shop_id=shop and player_uid='player' and referrer_uid='child'
+    and business_day=((statement_timestamp() at time zone 'Asia/Bangkok')-interval '6 hours')::date);
+  assert not exists(select 1 from shop_finance_private.player_referral_days where shop_id=shop and player_uid='stranger');
+  insert into rounds values(shop,'after_exit','Closed',null);
+  insert into bets values(shop,after_exit_bill,'player','after_exit',1000,clock_timestamp(),true,'child','Win','private',false,false,100);
+  update rounds set status='Ended' where shop_id=shop and round_id='after_exit';
+  assert (select team_leader_uid='next' and amount=10 and team_leader_amount=10 from referral_commission_credits where bet_id=after_exit_bill);
+  assert (select commission_balance from users where shop_id=shop and uid='next')=130;
+  assert (select sum(leader_amount) from shop_finance_private.promoter_team_months where shop_id=shop and leader_uid='next')=20;
+  assert (select sum(leader_amount) from shop_finance_private.promoter_team_months where shop_id=shop and leader_uid='retiring')=10;
+  assert (select commission_balance from users where shop_id=shop and uid='child')=0;
+end;
+$promoter_exit$;
