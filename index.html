@@ -460,7 +460,7 @@
       try {
         const restored = new URL(state, location.origin);
         if (restored.origin !== location.origin) return params;
-        for (const key of ['shop', 'table', 'd', 'table_token', 'ref', 'shop_login_check', 'shop_login', 'shop_liff_preview', 'legacy_login', 'withdraw_confirm', 'team_invite']) {
+        for (const key of ['shop', 'table', 'd', 'table_token', 'ref', 'shop_login_check', 'shop_login', 'shop_liff_preview', 'legacy_login', 'withdraw_confirm', 'team_invite', 'staff_link']) {
           if (!params.has(key) && restored.searchParams.has(key)) params.set(key, restored.searchParams.get(key));
         }
       } catch { /* Explicit query values remain authoritative. */ }
@@ -627,7 +627,7 @@
         const legacy = urlParams.get('legacy_login') === '1';
         if (nativeShopLiff && !explicitShopLogin && !legacy) {
           const target = new URL(playerEntryUrl(currentShopId, Object.fromEntries(urlParams), nativeShopLiff));
-          for (const key of ['withdraw_confirm', 'team_invite']) {
+          for (const key of ['withdraw_confirm', 'team_invite', 'staff_link']) {
             if (urlParams.has(key)) target.searchParams.set(key, urlParams.get(key));
           }
           location.replace(target.href);
@@ -641,7 +641,7 @@
 
         if (!liff.isLoggedIn()) {
           const redirect = new URL(location.pathname, location.origin);
-          for (const key of ['shop', 'table', 'd', 'table_token', 'ref', 'shop_login', 'legacy_login', 'withdraw_confirm', 'team_invite']) {
+          for (const key of ['shop', 'table', 'd', 'table_token', 'ref', 'shop_login', 'legacy_login', 'withdraw_confirm', 'team_invite', 'staff_link']) {
             if (urlParams.has(key)) redirect.searchParams.set(key, urlParams.get(key));
           }
           liff.login({ redirectUri: redirect.href });
@@ -649,6 +649,33 @@
         }
 
         // Complete the LIFF redirect before leaving its entry page.
+        if (urlParams.has('staff_link')) {
+          const requestId = urlParams.get('staff_link');
+          try {
+            if (!useShopLogin || !nativeShopLiff) throw new Error('SHOP_LOGIN_NOT_ALLOWED');
+            const preview = await readPlayerProfile('staff_line_link', { operation: 'preview', request_id: requestId });
+            const member = formatMemberCode(currentShopId, preview.member_id);
+            if (!confirm('เชื่อม ' + member + ' (' + preview.role + ') กับบัญชี LINE หลังบ้าน “'
+              + preview.admin_name + '” หรือไม่? ยืนยันเฉพาะเมื่อคุณเริ่มเชื่อมจากบัญชี LINE นี้ด้วยตัวเอง')) {
+              showMembershipGate('ยกเลิกการเชื่อมบัญชี', preview.member_id);
+              return;
+            }
+            await readPlayerProfile('staff_line_link', { operation: 'accept', request_id: requestId });
+            const admin = new URL('https://liff.line.me/' + APP_CONFIG.LIFF_ID_ADMIN);
+            admin.searchParams.set('shop', currentShopId);
+            location.replace(admin.href);
+          } catch (error) {
+            const messages = {
+              ADMIN_REQUIRED: 'บัญชี LINE ฝั่งร้านนี้ยังไม่มีสิทธิ์พนักงานที่ Active',
+              STAFF_LINK_CONFLICT: 'บัญชีนี้เชื่อมกับสมาชิกหรือบัญชี LINE อื่นอยู่แล้ว กรุณาติดต่อเจ้าของร้าน',
+              STAFF_LINK_INVALID: 'คำขอเชื่อมหมดอายุหรือถูกใช้แล้ว กรุณาเริ่มใหม่จากหน้าหลังบ้าน',
+              OA_ACCOUNT_NOT_LINKED: 'บัญชี LINE นี้ยังไม่ผูกกับสมาชิกของร้าน',
+            };
+            showMembershipGate(messages[error.message] || 'เชื่อมบัญชีไม่สำเร็จ กรุณาเปิดจาก LIFF ของร้านอีกครั้ง');
+          }
+          return;
+        }
+
         if (urlParams.has('team_invite')) {
           const target = new URL('promoter.html', location.href);
           target.searchParams.set('shop', currentShopId);

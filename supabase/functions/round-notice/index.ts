@@ -301,7 +301,10 @@ Deno.serve(async req => {
     if (!validUid(claims.sub) || claims.aud !== clientId || !(Number(claims.exp) * 1000 > Date.now())) return fail('LINE_AUTH_INVALID', 401);
     const db = database();
     if (linkRequest) return await memberOaLink(db, input.shop_id, claims.sub, input.action === 'oa_link_start');
-    const staff = await db.from('users').select('role,status').eq('shop_id', input.shop_id).eq('uid', claims.sub).maybeSingle();
+    const mapped = await db.rpc('resolve_shop_staff_line', { p_shop: input.shop_id, p_admin_uid: claims.sub });
+    if (mapped.error) return fail('DATABASE_ERROR', 500);
+    const staff = await db.from('users').select('role,status').eq('shop_id', input.shop_id)
+      .eq('uid', mapped.data || claims.sub).maybeSingle();
     if (staff.error) return fail('DATABASE_ERROR', 500);
     const allowedRoles = creditRequest ? ['Admin', 'Superadmin', 'Operator'] : ['Admin', 'Superadmin', 'Operator', 'Cashier'];
     const canSendResult = !creditRequest && input.kind === 'result' && staff.data?.role === 'MC';

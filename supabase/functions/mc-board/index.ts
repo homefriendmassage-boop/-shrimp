@@ -116,8 +116,10 @@ export function makeBoardHandler({ env, fetcher = fetch, createDb = createClient
         if (typeof claims.sub !== 'string' || claims.aud !== clientId ||
             !(Number(claims.exp) * 1000 > Date.now())) fail('LINE_AUTH_INVALID', 401);
         const db = database();
+        const linked = await db.rpc('resolve_shop_staff_line', { p_shop: shopId, p_admin_uid: claims.sub });
+        if (linked.error) fail('BOARD_UNAVAILABLE', 500);
         const [staff, shop] = await Promise.all([
-          db.from('users').select('role,status').eq('shop_id', shopId).eq('uid', claims.sub).maybeSingle(),
+          db.from('users').select('role,status').eq('shop_id', shopId).eq('uid', linked.data || claims.sub).maybeSingle(),
           db.from('shops').select('status').eq('shop_id', shopId).maybeSingle(),
         ]);
         if (staff.error || shop.error) fail('BOARD_UNAVAILABLE', 500);

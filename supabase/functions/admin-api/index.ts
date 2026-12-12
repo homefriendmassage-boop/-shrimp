@@ -599,13 +599,15 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true, board: result.data });
       }
       if (input.action === 'player_entry') return reply(await playerEntry(shopId));
-      if (!['access', 'query', 'membership_summary', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
+      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
       if (!['platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
       const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
       const teamInvite = input.action === 'promoter_team_invite';
-      const playerRequest = teamInvite || (['promoter_team','promoter_exit'].includes(input.action) && input.promoter_portal === true) || ['promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'backer_portal'].includes(input.action);
+      const staffLinkNative = input.action === 'staff_line_link' && ['preview','accept'].includes(input.operation);
+      const playerRequest = staffLinkNative || teamInvite || (['promoter_team','promoter_exit'].includes(input.action) && input.promoter_portal === true) || ['promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'backer_portal'].includes(input.action);
       const channelKey = playerRequest ? 'LINE_CHANNEL_ID_PLAYER' : 'LINE_CHANNEL_ID_ADMIN';
       const shopLogin = input.shop_login === true;
+      if (staffLinkNative && !shopLogin) fail('SHOP_LOGIN_NOT_ALLOWED', 403);
       if (shopLogin && !playerRequest) fail('SHOP_LOGIN_NOT_ALLOWED', 403);
       const db = database();
       const loginOverride = shopLogin || teamInvite ? await readShopPlayerOverride(db, shopId) : null;
@@ -622,6 +624,30 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         if (mapping.error) fail('DATABASE_ERROR', 500);
         if (!mapping.data) fail('OA_ACCOUNT_NOT_LINKED', 403);
         claims = { ...identity, sub: mapping.data };
+      }
+      if (input.action === 'staff_line_link') {
+        const { operation, request_id } = input;
+        if (!/^SHOP_[0-9]{3,24}$/.test(shopId) || !/^U[0-9a-f]{32}$/i.test(identity.sub)
+          || !['issue','preview','accept'].includes(operation)
+          || (staffLinkNative && (typeof request_id !== 'string' || !shopInviteIdPattern.test(request_id)))) {
+          fail('STAFF_LINK_INVALID');
+        }
+        const target = operation === 'issue'
+          ? shopPlayerLiff(env, shopId, await readShopPlayerOverride(db, shopId)) : null;
+        if (operation === 'issue' && !target) fail('SHOP_LIFF_REQUIRED', 409);
+        const result = await db.rpc('manage_shop_staff_line_link', {
+          p_shop: shopId, p_actor: claims.sub, p_action: operation,
+          p_request: staffLinkNative ? request_id : null,
+          p_admin_name: operation === 'issue' && typeof identity.name === 'string' ? identity.name : null,
+        });
+        if (result.error) fail('STAFF_LINK_UNAVAILABLE', 503);
+        if (result.data?.code !== 'OK') fail(result.data?.code || 'STAFF_LINK_INVALID', 403);
+        return reply({ ok: true, ...result.data, player_liff_id: target });
+      }
+      async function resolveStaffLine() {
+        const mapping = await db.rpc('resolve_shop_staff_line', { p_shop: shopId, p_admin_uid: identity.sub });
+        if (mapping.error) fail('DATABASE_ERROR', 500);
+        if (mapping.data) claims = { ...identity, sub: mapping.data };
       }
       if (teamInvite) {
         if (!(await planFeatures(db, shopId)).promoters) fail('PLAN_PROMOTERS_REQUIRED', 403);
@@ -655,11 +681,11 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
 
       const canCreateShop = async () => {
         const configured = (env('SAAS_PLATFORM_ADMIN_UIDS') || '')
-          .split(',').some(uid => uid.trim() === claims.sub);
+          .split(',').some(uid => uid.trim() === identity.sub);
         if (configured) return true;
         const grant = await db.from('platform_shop_admins').select('line_uid')
-          .eq('line_uid', claims.sub).maybeSingle();
-        return !grant.error && grant.data?.line_uid === claims.sub;
+          .eq('line_uid', identity.sub).maybeSingle();
+        return !grant.error && grant.data?.line_uid === identity.sub;
       };
       if (input.action === 'platform_shop_portal') {
         const [membership, canInvite] = await Promise.all([
@@ -1086,6 +1112,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       }
 
       if (input.action === 'promoter_team') {
+        if (!playerRequest) await resolveStaffLine();
         const { operation, member_id, leader_id, base_rate, tiers, month, request_id } = input;
         const canCreate = operation === 'assign' || operation === 'transfer' || operation === 'approve';
         const decision = ['consent','decline','approve','reject'].includes(operation);
@@ -1108,6 +1135,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       }
 
       if (input.action === 'promoter_exit') {
+        if (!playerRequest) await resolveStaffLine();
         const { operation, member_id, request_id, expected_balance, routes, transfers } = input;
         if (!(playerRequest ? ['read','submit'] : ['read','approve','reject','close_team']).includes(operation)
           || (member_id != null && (typeof member_id !== 'string' || !/^M[0-9]{4,19}$/.test(member_id)))
@@ -1278,7 +1306,15 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       }
 
       // Identity always comes from LINE verification, never from input.uid/role.
-      const staff = await db.from('users').select('uid,shop_id,role,status,member_id,display_name').eq('uid', claims.sub).eq('shop_id', shopId).maybeSingle();
+      const readStaff = () => db.from('users').select('uid,shop_id,role,status,member_id,display_name')
+        .eq('uid', claims.sub).eq('shop_id', shopId).maybeSingle();
+      let staff = await readStaff();
+      if (staff.error) fail('DATABASE_ERROR', 500);
+      if (!staff.data || staff.data.status !== 'Active' ||
+          !['Admin','Superadmin','Operator','Cashier','MC'].includes(staff.data.role)) {
+        await resolveStaffLine();
+        if (claims.sub !== identity.sub) staff = await readStaff();
+      }
       if (staff.error) fail('DATABASE_ERROR', 500);
       if (!staff.data || staff.data.status !== 'Active' || !['Admin', 'Superadmin', 'Operator', 'Cashier', 'MC'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
       const shop = await db.from('shops').select('shop_id,status').eq('shop_id', shopId).maybeSingle();

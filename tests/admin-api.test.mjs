@@ -120,7 +120,8 @@ function setup({ role = 'Admin', active = true, absent = false, aud = 'channel',
   const queries = [];
   const env = name => ({ LINE_CHANNEL_ID_ADMIN: 'channel', SUPABASE_URL: 'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'server-only', WEB_ORIGIN: 'https://homefriendmassage-boop.github.io' })[name];
   const createDb = () => ({ rpc: (name, args) => name === 'read_shop_plan_features'
-    ? Promise.resolve({ data: features }) : rpc?.(name, args), from(table) {
+    ? Promise.resolve({ data: features })
+    : name === 'resolve_shop_staff_line' ? Promise.resolve({ data: args.p_admin_uid }) : rpc?.(name, args), from(table) {
     const record = { table, calls: [] }; queries.push(record);
     const chain = {};
     for (const method of ['select', 'eq', 'neq', 'gte', 'lte', 'like', 'in', 'order', 'limit', 'insert', 'update', 'delete', 'single', 'maybeSingle']) {
@@ -434,6 +435,7 @@ test('MC authorization is resolved per shop even when the same LINE account is a
         return chain;
       },
       async rpc(name, args) {
+        if (name === 'resolve_shop_staff_line') return { data: args.p_admin_uid };
         calls.push([name, args]);
         return { data: 'ENDED' };
       }
@@ -580,7 +582,8 @@ test('only verified cashier or admin can correct cash-table bills in their own s
                 ? { role, status: active ? 'Active' : 'Inactive' } : null }) };
           return chain;
         },
-        async rpc(name, args) { calls.push([name,args]); return { data: 'RECORDED' }; },
+        async rpc(name, args) {
+        if (name === 'resolve_shop_staff_line') return { data: args.p_admin_uid }; calls.push([name,args]); return { data: 'RECORDED' }; },
       }),
     });
   }
@@ -738,6 +741,7 @@ test('promoter team routes use the verified actor and the matching LINE channel'
       return Response.json({ sub: 'verified-account', aud, exp: Date.now() / 1000 + 60 });
     },
     createDb: () => ({ async rpc(name, args) {
+        if (name === 'resolve_shop_staff_line') return { data: args.p_admin_uid };
       if (name === 'read_shop_plan_features') return { data: { promoters: true } };
       calls.push({ name, ...args });
       return { data: { code: 'OK' } };
@@ -862,4 +866,45 @@ test('Starter denies new table setup and Basic denies new Promoter roles', async
   const promoter = await basic.handler(request({ action: 'query', table: 'users', operation: 'update', columns: 'uid',
     filters: [{ op: 'eq', column: 'uid', value: 'member' }], values: { role: 'Promoter' } }));
   assert.equal((await promoter.json()).code, 'PLAN_PROMOTERS_REQUIRED');
+});
+
+test('a linked central LINE identity enters only its own shop as the original staff member', async () => {
+  const central = 'U' + 'a'.repeat(32);
+  const member = 'U' + 'b'.repeat(32);
+  let status = 'Active';
+  const handler = makeHandler({
+    env: key => ({ LINE_CHANNEL_ID_ADMIN: 'central', SUPABASE_URL: 'https://example.com',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only', SAAS_PLATFORM_ADMIN_UIDS: member })[key],
+    fetcher: async () => Response.json({ sub: central, aud: 'central', exp: Date.now() / 1000 + 60 }),
+    createDb: () => ({
+      async rpc(name, args) {
+        assert.equal(name, 'resolve_shop_staff_line');
+        assert.equal(args.p_admin_uid, central);
+        return { data: args.p_shop === 'SHOP_005' ? member : central };
+      },
+      from(table) {
+        const filters = {};
+        const chain = { select: () => chain, eq(key,value) { filters[key] = value; return chain; },
+          async maybeSingle() {
+            if (table === 'shops') return { data: { status: 'active' } };
+            if (table === 'platform_shop_admins') {
+              assert.equal(filters.line_uid, central);
+              return { data: null };
+            }
+            assert.equal(table, 'users');
+            return { data: filters.shop_id === 'SHOP_005' && filters.uid === member
+              ? { uid: member, role: 'Admin', status, member_id: 'M0018' } : null };
+          } };
+        return chain;
+      },
+    }),
+  });
+  const access = await handler(request({ shop_id: 'SHOP_005', uid: 'spoofed' }));
+  assert.equal(access.status, 200);
+  assert.deepEqual(await access.json(), {
+    ok: true, staff: { uid: member, role: 'Admin', status: 'Active', member_id: 'M0018' }, can_create_shop: false,
+  });
+  assert.equal((await handler(request({ shop_id: 'SHOP_006' }))).status, 403);
+  status = 'Inactive';
+  assert.equal((await handler(request({ shop_id: 'SHOP_005' }))).status, 403);
 });
