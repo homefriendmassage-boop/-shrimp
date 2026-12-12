@@ -20,6 +20,7 @@ function createPlatformBilling(dialog, onPaid) {
     DUPLICATE_SLIP: 'สลิปนี้ถูกใช้ชำระรายการอื่นแล้ว',
     IMAGE_INVALID: 'กรุณาเลือกรูป JPG, PNG, GIF หรือ WebP ขนาดไม่เกิน 4 MB',
     LINE_AUTH_INVALID: 'กรุณาเปิดหน้าจัดการร้านค้าใน LINE ใหม่',
+    ORDER_QUOTE_EXPIRED: 'รายการนี้หมดอายุหรือแพ็กเกจเปลี่ยนแล้ว หากโอนแล้วให้ติดต่อผู้ดูแลพร้อมสลิปก่อนชำระซ้ำ',
     OWNER_REQUIRED: 'เฉพาะบัญชีเจ้าของร้านที่ชำระแพ็กเกจได้',
     RECEIVER_MISMATCH: 'บัญชีผู้รับในสลิปไม่ตรงกับบัญชีแพลตฟอร์ม',
     SLIP_INVALID: 'เวลาในสลิปไม่ตรงกับรายการ กรุณาติดต่อผู้ดูแลแพลตฟอร์ม',
@@ -95,6 +96,13 @@ function createPlatformBilling(dialog, onPaid) {
     button.append(title, price);
     if (product.kind === 'plan') {
       button.append(planDetails(product));
+      const upgrade = data.upgrades?.find(quote => quote.sku === product.sku);
+      if (upgrade) {
+        const difference = document.createElement('small');
+        difference.textContent = 'อัปเกรดจ่ายเพิ่ม ' + formatMoney(upgrade.amount)
+          + ' · ใช้ได้ถึง ' + formatDate(upgrade.ends_at);
+        button.append(difference);
+      }
     } else if (product.kind === 'slips') {
       const detail = document.createElement('small');
       detail.textContent = product.slip_credits.toLocaleString('th-TH') + ' สลิป · ฿' +
@@ -156,8 +164,15 @@ function createPlatformBilling(dialog, onPaid) {
       order = data.order;
       resetSlip();
       const receiver = data.receiver;
-      byId('billing-order').textContent = product.label + ' · ' + formatMoney(order.amount);
-      byId('billing-order-detail').replaceChildren(...(product.kind === 'plan' ? [planDetails(product)] : []));
+      byId('billing-order').textContent = product.label + ' · '
+        + (order.upgrade_from ? 'ชำระส่วนต่าง ' : '') + formatMoney(order.amount);
+      const details = product.kind === 'plan' ? [planDetails(product)] : [];
+      if (order.upgrade_ends_at) {
+        const cycle = document.createElement('p');
+        cycle.textContent = 'วันหมดอายุเดิม ' + formatDate(order.upgrade_ends_at);
+        details.push(cycle);
+      }
+      byId('billing-order-detail').replaceChildren(...details);
       byId('billing-method').textContent = receiver.method === 'promptpay'
         ? 'พร้อมเพย์' + (receiver.bank ? ' · ' + receiver.bank : '') : receiver.bank;
       byId('billing-number').value = receiver.number;
@@ -218,7 +233,9 @@ function createPlatformBilling(dialog, onPaid) {
       resetSlip();
       checkout.hidden = true;
       feedback.textContent = result.code === 'ALREADY_PAID' ? 'รายการนี้ชำระสำเร็จแล้ว'
-        : order.slip_credits ? 'ชำระสำเร็จ เพิ่มโควตาแล้ว' : 'ชำระสำเร็จ อัปเดตแพ็กเกจแล้ว';
+        : order.slip_credits ? 'ชำระสำเร็จ เพิ่มโควตาแล้ว'
+          : order.upgrade_from ? 'ชำระสำเร็จ อัปเกรดแพ็กเกจแล้ว · หมดอายุ ' + formatDate(order.upgrade_ends_at)
+            : 'ชำระสำเร็จ อัปเดตแพ็กเกจแล้ว';
       const refresh = await Promise.allSettled([load(), onPaid()]);
       if (refresh.some(result => result.status === 'rejected')) {
         feedback.textContent += ' · ปิดแล้วเปิดหน้าอีกครั้งเพื่อดูยอดล่าสุด';

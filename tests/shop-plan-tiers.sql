@@ -96,3 +96,51 @@ begin
   assert (public.read_shop_plan_features('SHOP_003')->>'promoters')::boolean;
 end;
 $test$;
+
+
+\ir ../supabase/migrations/20261212230000_shop_plan_upgrade_difference.sql
+
+do $upgrade_test$
+declare
+  bill public.platform_billing_orders%rowtype;
+  stale_pro public.platform_billing_orders%rowtype;
+  cycle_end timestamptz;
+  prepaid_end timestamptz;
+  trial_bill public.platform_billing_orders%rowtype;
+begin
+  insert into shops values('SHOP_005','active');
+  bill := public.create_platform_billing_order('SHOP_005','starter');
+  assert bill.amount=990 and bill.upgrade_from is null;
+  assert public.settle_platform_billing_order('SHOP_005',bill.id,'upgrade-test-starter',990,'001','1234567890',clock_timestamp())='PAID';
+  select paid_until into cycle_end from platform_billing_state where shop_id='SHOP_005';
+
+  bill := public.create_platform_billing_order('SHOP_005','starter');
+  assert public.settle_platform_billing_order('SHOP_005',bill.id,'upgrade-test-renew',990,'001','1234567890',clock_timestamp())='PAID';
+  select paid_until into prepaid_end from platform_billing_state where shop_id='SHOP_005';
+  assert prepaid_end>cycle_end;
+
+  insert into wallet_slip_credits values('SHOP_005');
+  stale_pro := public.create_platform_billing_order('SHOP_005','pro');
+  assert stale_pro.amount=1500 and stale_pro.upgrade_ends_at=cycle_end;
+
+  bill := public.create_platform_billing_order('SHOP_005','basic');
+  assert bill.amount=500 and bill.upgrade_from='starter' and bill.upgrade_ends_at=cycle_end;
+  assert (public.create_platform_billing_order('SHOP_005','basic')).id=bill.id;
+  assert public.settle_platform_billing_order('SHOP_005',bill.id,'upgrade-test-basic',500,'001','1234567890',clock_timestamp())='PAID';
+  assert public.settle_platform_billing_order('SHOP_005',bill.id,'upgrade-test-basic',500,'001','1234567890',clock_timestamp())='ALREADY_PAID';
+  assert public.settle_platform_billing_order('SHOP_005',stale_pro.id,'upgrade-test-stale',1500,'001','1234567890',clock_timestamp())='ORDER_QUOTE_EXPIRED';
+  assert (select paid_at is null and transaction_ref is null from platform_billing_orders where id=stale_pro.id);
+  assert public.read_shop_plan_features('SHOP_005',clock_timestamp())->>'monthly_remaining'='299';
+
+  bill := public.create_platform_billing_order('SHOP_005','pro');
+  assert bill.id<>stale_pro.id and bill.amount=1000 and bill.upgrade_from='basic' and bill.upgrade_ends_at=cycle_end;
+  assert public.settle_platform_billing_order('SHOP_005',bill.id,'upgrade-test-pro',1000,'001','1234567890',clock_timestamp())='PAID';
+  assert public.read_shop_plan_features('SHOP_005',clock_timestamp())->>'plan_code'='pro';
+  assert public.read_shop_plan_features('SHOP_005',clock_timestamp())->>'monthly_remaining'='499';
+  assert public.read_shop_plan_features('SHOP_005',cycle_end)->>'plan_code'='starter';
+  assert (select paid_until=prepaid_end from platform_billing_state where shop_id='SHOP_005');
+
+  trial_bill := public.create_platform_billing_order('SHOP_004','basic');
+  assert trial_bill.amount=1490 and trial_bill.upgrade_from is null;
+end;
+$upgrade_test$;
