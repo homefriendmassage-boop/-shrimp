@@ -263,6 +263,7 @@
     </dialog>
     <p id="portal-after" hidden><a id="portal-link">ไปหน้าจัดการร้านค้า</a></p>
     <p id="status" role="status" aria-live="polite"></p>
+    <p id="shop-login-help" hidden><a id="shop-login-link" class="action-link">เปิดผ่าน LINE</a></p>
   </main>
   <script>
     const byId = id => document.getElementById(id);
@@ -718,11 +719,26 @@
       }
     }
 
+    function shopLoginUrl() {
+      const params = staffInvite !== null ? { staff_invite: staffInvite }
+        : invite !== null ? { shop_invite: invite }
+          : { shop_portal: '1', ...(sourceShop ? { shop: sourceShop } : {}),
+            ...(saasShop ? { saas_shop: saasShop } : {}) };
+      return liffLink(APP_CONFIG.LIFF_ID_ADMIN, params);
+    }
+
+    function showShopLoginHelp() {
+      status.textContent = 'เข้าสู่ระบบ LINE ไม่สำเร็จ กรุณาเปิดผ่านลิงก์ LINE ด้านล่าง';
+      byId('shop-login-link').href = shopLoginUrl();
+      byId('shop-login-help').hidden = false;
+    }
+
     async function initialize() {
       try {
         await liff.init({ liffId: APP_CONFIG.LIFF_ID_ADMIN });
         if (!liff.isLoggedIn()) {
-          liff.login({ redirectUri: location.href });
+          if (liff.isInClient()) showShopLoginHelp();
+          else location.replace(shopLoginUrl());
           return;
         }
         if (!liff.getIDToken()) throw new Error('LINE login required');
@@ -764,7 +780,7 @@
           }
         }
       } catch {
-        status.textContent = 'เข้าสู่ระบบ LINE ไม่สำเร็จ กรุณาเปิดลิงก์ใหม่ใน LINE';
+        showShopLoginHelp();
       }
     }
 
