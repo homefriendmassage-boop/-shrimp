@@ -7,7 +7,7 @@
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
   <script src="admin-api-client.js?v=guest-bills-1"></script>
-  <script src="promoter-team.js?v=10"></script>
+  <script src="promoter-team.js?v=11"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -1500,7 +1500,9 @@
         } catch (error) {
             alert(error.message === 'TEAM_PROMOTER_STILL_ASSIGNED'
               ? 'บัญชีนี้ยังเป็นผู้แนะนำร่วมทีม กรุณานำออกจากทีมก่อนตั้งเป็น Promoter หลักของร้าน'
-              : 'อัปเดตสิทธิ์ล้มเหลว: ' + error.message);
+              : error.message === 'PROMOTER_EXIT_REQUIRED'
+                ? 'ให้จัดการคำขอกลับเป็นผู้เล่นหรือปิดทีมในเมนูทีมผู้แนะนำและโบนัสรายเดือน'
+                : 'อัปเดตสิทธิ์ล้มเหลว: ' + error.message);
         } finally {
             button.disabled = false;
         }

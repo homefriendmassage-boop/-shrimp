@@ -590,11 +590,11 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true, board: result.data });
       }
       if (input.action === 'player_entry') return reply(await playerEntry(shopId));
-      if (!['access', 'query', 'membership_summary', 'promoter_team', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
+      if (!['access', 'query', 'membership_summary', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
       if (!['platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
       const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
       const teamInvite = input.action === 'promoter_team_invite';
-      const playerRequest = teamInvite || (input.action === 'promoter_team' && input.promoter_portal === true) || ['promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'backer_portal'].includes(input.action);
+      const playerRequest = teamInvite || (['promoter_team','promoter_exit'].includes(input.action) && input.promoter_portal === true) || ['promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'backer_portal'].includes(input.action);
       const channelKey = playerRequest ? 'LINE_CHANNEL_ID_PLAYER' : 'LINE_CHANNEL_ID_ADMIN';
       const shopLogin = input.shop_login === true;
       if (shopLogin && !playerRequest) fail('SHOP_LOGIN_NOT_ALLOWED', 403);
@@ -1094,6 +1094,24 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true, ...result.data });
       }
 
+      if (input.action === 'promoter_exit') {
+        const { operation, member_id, request_id, expected_balance, routes, transfers } = input;
+        if (!(playerRequest ? ['read','submit'] : ['read','approve','reject','close_team']).includes(operation)
+          || (member_id != null && (typeof member_id !== 'string' || !/^M[0-9]{4,19}$/.test(member_id)))
+          || (['approve','reject'].includes(operation) && (typeof request_id !== 'string' || !shopInviteIdPattern.test(request_id)))
+          || (['submit','approve','close_team'].includes(operation) && (!Number.isFinite(expected_balance) || expected_balance < 0))) {
+          fail('EXIT_INVALID');
+        }
+        const result = await db.rpc('manage_promoter_exit', {
+          p_shop: shopId, p_actor: claims.sub, p_action: operation, p_admin: !playerRequest,
+          p_member: member_id ?? null, p_request: request_id ?? null,
+          p_expected: expected_balance ?? null, p_routes: routes ?? null, p_transfers: transfers ?? null,
+        });
+        if (result.error) fail('EXIT_UNAVAILABLE', 500);
+        if (result.data?.code !== 'OK') fail(result.data?.code || 'EXIT_UNAVAILABLE', 409);
+        return reply({ ok: true, ...result.data });
+      }
+
       if (playerRequest) {
         const shop = await db.from('shops').select('status,live_enabled,shop_name').eq('shop_id', shopId).maybeSingle();
         if (shop.error) fail('DATABASE_ERROR', 500);
@@ -1589,6 +1607,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       if (input.single) query = query.single();
       const result = await query;
       if (result.error) {
+        if (result.error.message === 'PROMOTER_EXIT_REQUIRED') fail('PROMOTER_EXIT_REQUIRED', 409);
         if (result.error.message === 'TEAM_PROMOTER_STILL_ASSIGNED') fail('TEAM_PROMOTER_STILL_ASSIGNED', 409);
         if (result.error.message === 'COVERAGE_FUNDS_RESERVED') fail('COVERAGE_FUNDS_RESERVED', 409);
         if (result.error.message === 'ROUND_LOCKED') fail('ROUND_LOCKED', 409);
