@@ -27,6 +27,7 @@ test('the current plan banner shows its own cycle end before a prepaid downgrade
     ok: true, available: true, current_plan: 'pro', requested_plan: 'pro',
     paid_until: prepaidEnd, period_end: currentEnd, next_plan: 'basic', next_start: currentEnd,
     monthly_remaining: 420, slip_balance: 25, orders: [],
+    upgrades: [],
     products: [
       { kind: 'plan', sku: 'pro', label: 'Pro', amount: 2490, monthly_slips: 500 },
       { kind: 'plan', sku: 'basic', label: 'Basic', amount: 1490, monthly_slips: 300 },
@@ -47,4 +48,8 @@ test('the current plan banner shows its own cycle end before a prepaid downgrade
   const cards = byId('billing-products-plan').children;
   assert.equal(cards[0].children[1].textContent, '฿2,490/เดือน');
   assert.match(cards[1].children[2].textContent, /300 ครั้งต่อรอบบิล/);
+  data.current_plan = 'basic';
+  data.upgrades = [{ sku: 'pro', amount: 1000, ends_at: currentEnd }];
+  await context.createPlatformBilling(element()).showCatalog({ shop_id: 'SHOP_001' });
+  assert.equal(byId('billing-products-plan').children[0].children[3].textContent, 'อัปเกรดจ่ายเพิ่ม ฿1,000 · ใช้ได้ถึง ' + formatDate(currentEnd));
 });

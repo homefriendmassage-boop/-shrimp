@@ -14,7 +14,7 @@ const respond = (data: object, status = 200) => new Response(
   JSON.stringify({ ok: status === 200, ...data }), { status, headers },
 );
 const fail = (code: string, status: number) => respond({ code }, status);
-const orderFields = "id,sku,amount,slip_credits,created_at,paid_at";
+const orderFields = "id,sku,amount,slip_credits,created_at,paid_at,upgrade_from,upgrade_ends_at";
 const orderId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const images = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
 
@@ -132,17 +132,18 @@ Deno.serve(async req => {
     const available = Boolean(receiver?.enabled && registration === "REGISTERED");
 
     if (input.action === "summary") {
-      const [products, plan, state, orders, features] = await Promise.all([
+      const [products, plan, state, orders, features, upgrades] = await Promise.all([
         db.from("platform_billing_products").select("sku,label,kind,amount,slip_credits,monthly_slips").order("amount"),
         db.from("platform_shop_plan_requests").select("plan_code,trial_ends_at").eq("shop_id", shop).maybeSingle(),
         db.from("platform_billing_state").select("plan_code,paid_until,slip_balance,trial_slips_used").eq("shop_id", shop).maybeSingle(),
-        db.from("platform_billing_orders").select(orderFields).eq("shop_id", shop).order("created_at", { ascending: false }).limit(20),
+        db.from("platform_billing_orders").select(orderFields).eq("shop_id", shop).is("superseded_at", null).order("created_at", { ascending: false }).limit(20),
         db.rpc("read_shop_plan_features", { p_shop: shop }),
+        db.rpc("platform_plan_upgrade_quotes", { p_shop: shop }),
       ]);
-      if ([products, plan, state, orders, features].some(result => result.error)) return fail("BILLING_UNAVAILABLE", 503);
+      if ([products, plan, state, orders, features, upgrades].some(result => result.error)) return fail("BILLING_UNAVAILABLE", 503);
       const trial = !state.data?.plan_code && Date.parse(plan.data?.trial_ends_at ?? "") > Date.now();
       return respond({
-        available, products: products.data, requested_plan: plan.data?.plan_code ?? null,
+        available, products: products.data, upgrades: upgrades.data, requested_plan: plan.data?.plan_code ?? null,
         current_plan: features.data?.plan_code ?? null, paid_until: features.data?.paid_until ?? null,
         period_end: features.data?.period_end ?? null,
         monthly_remaining: features.data?.monthly_remaining ?? 0,
@@ -179,6 +180,10 @@ Deno.serve(async req => {
     if (!order.data) return fail("ORDER_INVALID", 404);
     if (order.data.paid_at) return respond({ code: "ALREADY_PAID" });
 
+    const payable = await db.rpc("platform_billing_order_payable", { p_shop: shop, p_order: order.data.id });
+    if (payable.error) return fail("BILLING_UNAVAILABLE", 503);
+    if (!payable.data) return fail("ORDER_QUOTE_EXPIRED", 409);
+
     const form = new FormData();
     form.set("image", image);
     form.set("matchAccount", "true");
@@ -213,6 +218,7 @@ Deno.serve(async req => {
       p_bank: bank, p_account: account, p_transfer_at: new Date(transferAt).toISOString(),
     });
     if (paid.error) return fail("BILLING_UNAVAILABLE", 503);
+    if (paid.data === "ORDER_QUOTE_EXPIRED") return fail(paid.data, 409);
     if (!["PAID", "ALREADY_PAID"].includes(paid.data)) return fail(paid.data || "SLIP_NOT_VERIFIED", 422);
     return respond({ code: paid.data });
   } catch {

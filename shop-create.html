@@ -9,7 +9,7 @@
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="./config.js?v=member-code-1"></script>
   <script src="./payment-ui.js?v=1"></script>
-  <script src="./platform-billing.js?v=plan-tiers-2"></script>
+  <script src="./platform-billing.js?v=plan-upgrade-1"></script>
   <script src="./shop-rich-menu.js?v=shop-liff-settings-1"></script>
   <style>
     * { box-sizing: border-box; }
@@ -227,7 +227,7 @@
           <p id="billing-balance"></p>
           <p id="billing-next-plan"></p>
           <h3>แพ็กเกจรายเดือน</h3>
-          <small>ต่อแพ็กเกจเดิมหรือลดแพ็กเกจจะเริ่มเมื่อรอบที่ชำระไว้ครบกำหนด หากอัปเกรดและยังไม่มีรอบชำระล่วงหน้า แพ็กเกจใหม่จะเริ่มทันทีและแทนที่รอบเดิม</small>
+          <small>ต่อแพ็กเกจเดิมหรือลดแพ็กเกจจะเริ่มเมื่อรอบที่ชำระไว้ครบกำหนด อัปเกรดระหว่างรอบจ่ายเฉพาะส่วนต่างและใช้สิทธิ์ใหม่ทันทีจนถึงวันหมดอายุเดิม</small>
           <p>เมื่อลดจาก Pro ระบบหยุดคิดค่าแนะนำจากบิลใหม่เมื่อรอบใหม่เริ่ม บิลเดิมยังตัดผลตามสิทธิ์เดิมและตรวจยอดค้างได้</p>
           <div id="billing-products-plan" class="billing-products"></div>
           <h3>ซื้อโควตาตรวจสลิป</h3>
@@ -240,7 +240,7 @@
         </div>
         <div id="billing-checkout" hidden>
           <h3 id="billing-order"></h3>
-          <p id="billing-order-detail"></p>
+          <div id="billing-order-detail"></div>
           <p id="billing-method"></p>
           <p id="billing-name"></p>
           <div id="billing-qr" role="img" aria-label="QR พร้อมเพย์ตามยอดชำระ" hidden></div>
