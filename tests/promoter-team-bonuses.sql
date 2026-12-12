@@ -4,8 +4,32 @@ create role anon;
 create role authenticated;
 create role service_role;
 create schema shop_finance_private;
-create table public.shops (shop_id text primary key, status text);
+create table public.shops (shop_id text primary key, status text, shop_name text, line_oa_bot_uid text);
 create table public.users (shop_id text, uid text, member_id text, role text, status text, display_name text, commission_balance numeric, referrer_uid text, primary key(shop_id,uid));
+create sequence public.test_member_number start 20;
+create table public.membership_applications (shop_id text, line_uid text, referral_member_id text,
+  requested_at timestamptz, display_name text, profile_pic text, state text,
+  member_id text default ('M'||lpad(nextval('public.test_member_number')::text,4,'0')), unique(shop_id,line_uid));
+create table public.shop_oa_member_links (shop_id text,member_uid text,bot_uid text,oa_uid text,
+  primary key(shop_id,member_uid), unique(shop_id,bot_uid,oa_uid));
+create function public.resolve_shop_oa_member(p_shop text,p_oa_uid text) returns text language sql as $$
+  select l.member_uid from public.shop_oa_member_links l join public.shops s using(shop_id)
+    where l.shop_id=p_shop and l.oa_uid=p_oa_uid and l.bot_uid=s.line_oa_bot_uid
+$$;
+create function public.resolve_shop_oa_recipient(p_shop text,p_member text) returns text language sql as $$
+  select l.oa_uid from public.shop_oa_member_links l join public.shops s using(shop_id)
+    where l.shop_id=p_shop and l.member_uid=p_member and l.bot_uid=s.line_oa_bot_uid
+$$;
+create function public.test_member_profile() returns trigger language plpgsql as $$
+begin
+  if new.state='Approved' then
+    insert into public.users values(new.shop_id,new.line_uid,new.member_id,'Customer','Active',new.display_name,0,new.referral_member_id);
+  end if;
+  return new;
+end;
+$$;
+create trigger test_member_profile after insert on public.membership_applications
+  for each row execute function public.test_member_profile();
 create table public.system_settings (shop_id text, comm_rate numeric);
 create table public.rounds (shop_id text,round_id text,status text,settled_at timestamptz);
 create table public.bets (shop_id text, bet_id uuid primary key,uid text,round_id text,amount numeric,created_at timestamptz,
@@ -111,3 +135,130 @@ begin
 end;
 $service_role$;
 reset role;
+
+\ir ../supabase/migrations/20261211160000_use_promoter_role_for_team_access.sql
+
+do $team_role$
+declare
+  r jsonb;
+begin
+  -- This Promoter was never added to the old leader list.
+  r := public.manage_promoter_team('SHOP_A','unassigned','read',null,null,null,null,null,false);
+  assert (r->>'can_manage')::boolean;
+  assert public.manage_promoter_team('SHOP_A','unassigned','assign','M0004',null,.01,'[]',null,false)->>'code'='TEAM_SINGLE_LEVEL';
+  assert public.manage_promoter_team('SHOP_A','unassigned','assign','M0009',null,.01,'[]',null,false)->>'code'='TEAM_PROMOTER_REQUIRED';
+  r := public.manage_promoter_team('SHOP_A','child','read',null,null,null,null,null,false);
+  assert not (r->>'can_manage')::boolean;
+  assert public.manage_promoter_team('SHOP_A','child','assign','M0004',null,.01,'[]',null,false)->>'code'='TEAM_MEMBER_MUST_LEAVE';
+  assert public.manage_promoter_team('SHOP_A','child','remove','M0003',null,null,null,null,false)->>'code'='TEAM_MEMBER_MUST_LEAVE';
+  assert public.manage_promoter_team('SHOP_A','admin','assign','M0004','M0003',.01,'[]',null,true)->>'code'='TEAM_MEMBER_MUST_LEAVE';
+  assert public.manage_promoter_team('SHOP_A','admin','remove','M0003',null,null,null,null,true)->>'code'='OK';
+  assert public.manage_promoter_team('SHOP_A','child','assign','M0004',null,.01,'[]',null,false)->>'code'='OK';
+  assert public.manage_promoter_team('SHOP_A','admin','assign','M0003','M0002',.01,'[]',null,true)->>'code'='TEAM_SINGLE_LEVEL';
+  -- Moving accounts out of a team affects future referral pairs only.
+  assert (select leader_uid from shop_finance_private.promoter_team_referrals
+    where shop_id='SHOP_A' and player_uid='old' and promoter_uid='child')='head_a';
+  assert (select sum(amount) from referral_wallet_entries)=2820;
+end;
+$team_role$;
+
+\ir ../supabase/migrations/20261211190000_require_promoter_team_consent.sql
+
+do $team_consent$
+declare
+  r jsonb;
+  request_one text;
+  request_two text;
+begin
+  insert into users values
+    ('SHOP_A','another','M0010','Promoter','Active','another',0,null),
+    ('SHOP_A','victim','M0011','Promoter','Active','victim',0,null);
+  insert into membership_applications values ('SHOP_A','another','M0002',clock_timestamp());
+  r := public.manage_promoter_team('SHOP_A','head_a','assign','M0010',null,.01,'[]',null,false);
+  assert r->>'state'='AwaitingConsent';
+  assert not exists (select 1 from shop_finance_private.current_promoter_team_assignments
+    where shop_id='SHOP_A' and promoter_uid='another');
+  select id::text into request_one from shop_finance_private.promoter_team_requests where promoter_uid='another';
+  assert public.manage_promoter_team('SHOP_A','head_c','assign','M0010',null,.01,'[]',null,false)->>'code'='TEAM_REQUEST_EXISTS';
+  assert public.manage_promoter_team('SHOP_A','admin','approve',request_one,null,null,null,null,true)->>'code'='TEAM_CONSENT_REQUIRED';
+  assert public.manage_promoter_team('SHOP_A','head_a','consent',request_one,null,null,null,null,false)->>'code'='TEAM_REQUEST_INVALID';
+  assert public.manage_promoter_team('SHOP_A','admin','consent',request_one,null,null,null,null,true)->>'code'='TEAM_REQUEST_INVALID';
+  r := public.manage_promoter_team('SHOP_A','admin','read',null,null,null,null,null,true);
+  assert r->'requests'->0->>'signup_referrer_id'='M0002';
+  r := public.manage_promoter_team('SHOP_A','another','read',null,null,null,null,null,false);
+  assert (r->'requests'->0->>'recipient')::boolean;
+  r := public.manage_promoter_team('SHOP_A','victim','read',null,null,null,null,null,false);
+  assert jsonb_array_length(r->'requests')=0;
+  assert public.manage_promoter_team('SHOP_A','another','consent',request_one,null,null,null,null,false)->>'state'='AwaitingApproval';
+  assert not exists (select 1 from shop_finance_private.current_promoter_team_assignments
+    where shop_id='SHOP_A' and promoter_uid='another');
+  assert public.manage_promoter_team('SHOP_A','admin','approve',request_one,'M0002',.02,'[]',null,true)->>'state'='Approved';
+  assert (select leader_uid='head_a' and base_rate=.01
+    from shop_finance_private.current_promoter_team_assignments where shop_id='SHOP_A' and promoter_uid='another');
+  assert public.manage_promoter_team('SHOP_A','admin','approve',request_one,null,null,null,null,true)->>'code'='TEAM_CONSENT_REQUIRED';
+  assert public.manage_promoter_team('SHOP_A','admin','assign','M0010','M0002',.005,'[]',null,true)->>'state'='AwaitingConsent';
+  select id::text into request_two from shop_finance_private.promoter_team_requests
+    where promoter_uid='another' and state='AwaitingConsent';
+  assert public.manage_promoter_team('SHOP_A','another','decline',request_two,null,null,null,null,false)->>'state'='Rejected';
+  assert (select leader_uid from shop_finance_private.current_promoter_team_assignments where shop_id='SHOP_A' and promoter_uid='another')='head_a';
+  assert (select leader_uid from shop_finance_private.promoter_team_referrals
+    where shop_id='SHOP_A' and player_uid='old' and promoter_uid='child')='head_a';
+  assert (select sum(amount) from referral_wallet_entries)=2820;
+end;
+$team_consent$;
+
+\ir ../supabase/migrations/20261211200000_invite_new_promoters.sql
+
+do $signup_invite$
+declare
+  leader text := 'U'||repeat('a',32);
+  newcomer text := 'U'||repeat('b',32);
+  existing text := 'U'||repeat('c',32);
+  other text := 'U'||repeat('d',32);
+  recipient text := 'U'||repeat('e',32);
+  pending text := 'U'||repeat('f',32);
+  bot text := 'U'||repeat('9',32);
+  result jsonb;
+  token uuid;
+  native_invite uuid;
+begin
+  insert into shops values('SHOP_C','active','central',null),('SHOP_D','active','native',bot);
+  insert into system_settings values('SHOP_C',.02),('SHOP_D',.02);
+  insert into users values
+    ('SHOP_C',leader,'M0001','Promoter','Active','leader',0,null),
+    ('SHOP_C',existing,'M0002','Customer','Active','existing',0,null),
+    ('SHOP_D',leader,'M0001','Promoter','Active','leader',0,null),
+    ('SHOP_D',existing,'M0002','Customer','Active','legacy',0,null);
+  insert into membership_applications(shop_id,line_uid,state) values('SHOP_C',pending,'Pending');
+
+  result := public.manage_promoter_signup_invite('SHOP_C',leader,'issue',false,null,.01,
+    '[{"threshold":100000,"extra_rate":0.005}]',null,null);
+  token := (result->>'invite_id')::uuid;
+  assert token is not null;
+  assert public.manage_promoter_signup_invite('SHOP_D',newcomer,'accept',false,token,null,null,null,null)->>'code'='TEAM_INVITE_INVALID';
+  assert public.manage_promoter_signup_invite('SHOP_C',existing,'accept',false,token,null,null,null,null)->>'code'='TEAM_INVITE_EXISTING_MEMBER';
+  assert public.manage_promoter_signup_invite('SHOP_C',pending,'accept',false,token,null,null,null,null)->>'code'='TEAM_INVITE_EXISTING_MEMBER';
+  assert public.manage_promoter_signup_invite('SHOP_C',newcomer,'preview',false,token,null,null,null,null)->>'shop_name'='central';
+  assert not exists(select 1 from users where shop_id='SHOP_C' and uid=newcomer);
+  assert (public.manage_promoter_signup_invite('SHOP_C',newcomer,'accept',false,token,.02,'[]','new member',null)->>'accepted')::boolean;
+  assert (select role from users where shop_id='SHOP_C' and uid=newcomer)='Promoter';
+  assert (select state from membership_applications where shop_id='SHOP_C' and line_uid=newcomer)='Approved';
+  assert (select base_rate from shop_finance_private.current_promoter_team_assignments
+    where shop_id='SHOP_C' and promoter_uid=newcomer and leader_uid=leader)=.01;
+  assert (public.manage_promoter_signup_invite('SHOP_C',newcomer,'accept',false,token,null,null,null,null)->>'accepted')::boolean;
+  assert public.manage_promoter_signup_invite('SHOP_C',other,'accept',false,token,null,null,null,null)->>'code'='TEAM_INVITE_USED';
+  assert public.manage_promoter_signup_invite('SHOP_C',newcomer,'issue',false,null,.01,'[]',null,null)->>'code'='TEAM_LEADER_REQUIRED';
+
+  native_invite := (public.manage_promoter_signup_invite('SHOP_D',leader,'issue',true,null,.01,'[]',null,null)->>'invite_id')::uuid;
+  assert public.manage_promoter_signup_invite('SHOP_D',recipient,'accept',true,native_invite,null,null,null,null)->>'code'='LEGACY_MEMBERS_NOT_LINKED';
+  insert into shop_oa_member_links values ('SHOP_D',leader,bot,leader),('SHOP_D',existing,bot,other);
+  assert public.manage_promoter_signup_invite('SHOP_D',recipient,'accept',false,native_invite,null,null,null,null)->>'code'='SHOP_LIFF_REQUIRED';
+  assert public.manage_promoter_signup_invite('SHOP_D',other,'accept',true,native_invite,null,null,null,null)->>'code'='TEAM_INVITE_EXISTING_MEMBER';
+  assert (public.manage_promoter_signup_invite('SHOP_D',recipient,'accept',true,native_invite,null,null,null,null)->>'accepted')::boolean;
+  assert public.resolve_shop_oa_member('SHOP_D',recipient)=recipient;
+
+  token := (public.manage_promoter_signup_invite('SHOP_C',leader,'issue',false,null,.01,'[]',null,null)->>'invite_id')::uuid;
+  update shop_finance_private.promoter_signup_invites set expires_at=clock_timestamp()-interval '1 minute' where id=token;
+  assert public.manage_promoter_signup_invite('SHOP_C',other,'accept',false,token,null,null,null,null)->>'code'='TEAM_INVITE_EXPIRED';
+end;
+$signup_invite$;

@@ -741,12 +741,90 @@ test('promoter team routes use the verified actor and the matching LINE channel'
   const action = 'promoter_team';
   assert.equal((await handler(request({ action, operation: 'read', shop_id: 'SHOP_002', actor: 'forged',
     promoter_portal: true }))).status, 200);
-  assert.equal((await handler(request({ action, operation: 'enable', member_id: 'M0018' }))).status, 200);
+  const requestId = '00000000-0000-0000-0000-000000000042';
+  assert.equal((await handler(request({ action, operation: 'consent', request_id: requestId, promoter_portal: true }))).status, 200);
+  assert.equal((await handler(request({ action, operation: 'approve', request_id: requestId }))).status, 200);
   assert.equal((await handler(request({ action, operation: 'assign', base_rate: .01, tiers: [{}, {}, {}, {}] }))).status, 400);
-  assert.deepEqual(channels, ['player', 'admin', 'admin']);
+  assert.deepEqual(channels, ['player', 'player', 'admin', 'admin']);
   assert.deepEqual(calls.map(({ name, p_shop, p_actor, p_admin, p_action }) =>
     [name, p_shop, p_actor, p_admin, p_action]), [
     ['manage_promoter_team', 'SHOP_002', 'verified-account', false, 'read'],
-    ['manage_promoter_team', 'SHOP_001', 'verified-account', true, 'enable']
+    ['manage_promoter_team', 'SHOP_001', 'verified-account', false, 'consent'],
+    ['manage_promoter_team', 'SHOP_001', 'verified-account', true, 'approve']
+  ]);
+});
+
+test('an active Promoter cannot place a private or scanned-table bet', async () => {
+  const account = { uid: 'verified-account', role: 'Promoter', status: 'Active', member_id: 'M0018' };
+  const handler = makeHandler({
+    env: name => ({ LINE_CHANNEL_ID_PLAYER: 'player', SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only' })[name],
+    fetcher: async () => Response.json({ sub: account.uid, aud: 'player', exp: Date.now() / 1000 + 60 }),
+    createDb: () => ({
+      from(table) {
+        const data = {
+          shops: { status: 'active' },
+          users: account,
+          membership_applications: { state: 'Approved', member_id: account.member_id }
+        }[table];
+        assert.ok(data, 'A Promoter bet must be rejected before any table lookup');
+        const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data }) };
+        return chain;
+      },
+      rpc() { assert.fail('A Promoter bet must not reach the betting RPC'); }
+    })
+  });
+  for (const table_no of [undefined, '3']) {
+    const response = await handler(request({
+      action: 'player_place_bet', table_no, round_id: 'R-1', amount: '100',
+      bet_type: 'คู่', bet_id: '00000000-0000-0000-0000-000000000042'
+    }));
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).code, 'PLAYER_ACCESS_REQUIRED');
+  }
+});
+
+test('new Promoter invitations verify the configured shop channel before accepting an unmapped LINE account', async () => {
+  const calls = [];
+  const uid = 'U' + '1'.repeat(32);
+  const inviteId = '00000000-0000-0000-0000-000000000042';
+  const handler = makeHandler({
+    env: name => ({ LINE_CHANNEL_ID_PLAYER: 'central', SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only' })[name],
+    fetcher: async (url, options) => {
+      if (options?.body?.get('id_token')) {
+        assert.equal(options.body.get('client_id'), '12345');
+        return Response.json({ sub: uid, aud: '12345', exp: Date.now() / 1000 + 60 });
+      }
+      if (String(url).includes('/oauth2/v2.1/verify')) return Response.json({ client_id: '12345' });
+      if (String(url).endsWith('/v2/profile')) return Response.json({ userId: uid });
+      if (String(url).includes('/friendship/')) return Response.json({ friendFlag: true });
+      assert.fail('Unexpected LINE request');
+    },
+    createDb: () => ({
+      from(table) {
+        assert.equal(table, 'shops');
+        const chain = { select: () => chain, eq: () => chain,
+          maybeSingle: async () => ({ data: { player_liff_override: '12345-Abcd' } }) };
+        return chain;
+      },
+      async rpc(name, args) {
+        assert.equal(name, 'manage_promoter_signup_invite');
+        calls.push(args);
+        return { data: { code: 'OK' } };
+      }
+    })
+  });
+  const send = payload => handler(request({
+    action: 'promoter_team_invite', operation: 'accept', invite_id: inviteId,
+    uid: 'forged', ...payload
+  }));
+  assert.equal((await (await send({})).json()).code, 'SHOP_LIFF_REQUIRED');
+  assert.equal((await (await send({ shop_login: true })).json()).code, 'LINE_FRIEND_REQUIRED');
+  assert.equal((await send({ shop_login: true, operation: 'preview' })).status, 200);
+  assert.equal((await send({ shop_login: true, line_access_token: 'friendship-proof' })).status, 200);
+  assert.deepEqual(calls.map(({ p_uid, p_id, p_action, p_native }) => [p_uid, p_id, p_action, p_native]), [
+    [uid, inviteId, 'preview', true],
+    [uid, inviteId, 'accept', true]
   ]);
 });
