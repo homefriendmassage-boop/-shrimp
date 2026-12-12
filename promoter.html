@@ -6,7 +6,7 @@
   <title>ระบบผู้แนะนำ (Promoter)</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="promoter-team.js?v=7"></script>
+  <script src="promoter-team.js?v=8"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" defer></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -213,6 +213,10 @@
       TEAM_INVITE_USED: 'ลิงก์เชิญนี้ถูกใช้แล้ว',
       TEAM_INVITE_EXPIRED: 'ลิงก์เชิญหมดอายุ กรุณาขอลิงก์ใหม่จากหัวหน้าทีม',
       TEAM_INVITE_INVALID: 'ลิงก์เชิญไม่ถูกต้อง',
+      TEAM_REQUEST_EXISTS: 'คุณมีคำขอเข้าทีมค้างอยู่แล้ว กรุณาตรวจคำขอเดิมกับหัวหน้าทีมหรือ Admin',
+      TEAM_INVITE_ALREADY_ON_TEAM: 'คุณอยู่ในทีมนี้แล้ว กรุณาเปิดหน้า Promoter จากหน้าหลักของร้าน',
+      TEAM_LEADER_REQUIRED: 'ผู้ส่งคำเชิญไม่มีสิทธิ์หัวหน้าทีมในขณะนี้',
+      TEAM_SINGLE_LEVEL: 'บัญชีที่กำลังมีลูกทีมเข้าทีมอื่นไม่ได้ กรุณาติดต่อ Admin',
       INVITE_LOGIN_TIMEOUT: 'LINE ใช้เวลานานเกินไป กรุณาเปิดลิงก์ใหม่ หรือไปหน้าผู้เล่นของร้าน',
       LEGACY_MEMBERS_NOT_LINKED: 'ร้านยังจับคู่บัญชี LINE เดิมไม่ครบ กรุณาติดต่อ Admin เพื่อช่วยตรวจบัญชี',
       SHOP_LIFF_REQUIRED: 'กรุณาเปิดลิงก์ผ่าน LINE LIFF ของร้านเพื่อให้ระบบตรวจบัญชีเดิมได้',
@@ -276,24 +280,32 @@
           status.textContent = 'กำลังตรวจคำเชิญ…';
           const details = { invite_id: teamInviteId, shop_login: shopLogin };
           const preview = await callPromoterTeamApi(currentShopId, 'promoter_team_invite', 'preview', details);
+          if (preview.request_state && !preview.accepted) {
+            status.textContent = preview.request_state === 'Rejected' ? 'คำขอเข้าทีมถูกปฏิเสธ'
+              : preview.request_state === 'Approved' ? 'คำขออนุมัติแล้ว กรุณาตรวจสิทธิ์บัญชีกับ Admin'
+              : 'ส่งคำขอแล้ว รอ Admin อนุมัติ ระหว่างนี้ยังใช้สิทธิ์เดิมได้';
+            return;
+          }
           if (!preview.accepted) {
             const pct = value => Number((Number(value)*100).toFixed(2));
             byId('promoterInviteTerms').textContent = (preview.shop_name || currentShopId) + ' · ทีม ' + preview.leader_name
               + ' · ส่วนแบ่งปกติ ' + pct(preview.base_rate) + '%'
               + preview.tiers.map(tier => ' · เกิน ' + money(tier.threshold) + ' เพิ่ม ' + pct(tier.extra_rate) + '%').join('');
             const accept = byId('acceptPromoterInvite');
-            status.textContent = '';
+            status.textContent = preview.requires_approval
+              ? 'สมาชิกเดิมต้องรอ Admin อนุมัติ ระหว่างรอยังใช้สิทธิ์เดิมได้' : '';
+            accept.textContent = preview.requires_approval ? 'ยินยอมและส่งคำขอให้ Admin' : 'ยินยอมและเข้าทีม';
             accept.hidden = false;
-            await new Promise(resolve => {
+            const accepted = await new Promise(resolve => {
               accept.onclick = async () => {
                 if (accept.disabled) return;
                 accept.disabled = true;
                 status.textContent = 'กำลังบันทึกการเข้าทีม…';
                 try {
-                  await callPromoterTeamApi(currentShopId, 'promoter_team_invite', 'accept', {
+                  const result = await callPromoterTeamApi(currentShopId, 'promoter_team_invite', 'accept', {
                     ...details, line_access_token: shopLogin ? liff.getAccessToken() : undefined
                   });
-                  resolve();
+                  resolve(result);
                 } catch (error) {
                   if (error.message === 'TEAM_INVITE_EXISTING_MEMBER') {
                     location.replace(invitePlayerUrl());
@@ -309,6 +321,11 @@
                 }
               };
             });
+            if (accepted.request_state === 'AwaitingApproval') {
+              accept.hidden = true;
+              status.textContent = 'ส่งคำขอแล้ว รอ Admin อนุมัติ ระหว่างนี้ยังใช้สิทธิ์เดิมได้';
+              return;
+            }
           }
           const target = new URL(location.pathname,location.origin);
           target.searchParams.set('shop', currentShopId);

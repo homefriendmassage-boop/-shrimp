@@ -262,3 +262,72 @@ begin
   assert public.manage_promoter_signup_invite('SHOP_C',other,'accept',false,token,null,null,null,null)->>'code'='TEAM_INVITE_EXPIRED';
 end;
 $signup_invite$;
+
+\ir ../supabase/migrations/20261212150000_promoter_leader_enrollment.sql
+
+do $leader_enrollment$
+declare
+  shop text := 'SHOP_E';
+  admin_uid text := 'U'||repeat('a',32);
+  lead_uid text := 'U'||repeat('b',32);
+  customer text := 'U'||repeat('c',32);
+  promoter text := 'U'||repeat('d',32);
+  stranger text := 'U'||repeat('e',32);
+  other text := 'U'||repeat('f',32);
+  bot text := 'U'||repeat('9',32);
+  token uuid;
+  request_id text;
+  terms jsonb := '[{"threshold":100000,"extra_rate":0.005}]';
+  r jsonb;
+begin
+  insert into shops values(shop,'active','Enrollment fixture',bot);
+  insert into system_settings values(shop,.02);
+  insert into users values
+    (shop,admin_uid,'M0000','Admin','Active','admin',0,null),
+    (shop,lead_uid,'M0001','Promoter','Active','leader',0,null),
+    (shop,promoter,'M0002','Promoter','Active','promoter',0,null),
+    (shop,other,'M0003','Promoter','Active','other',0,null);
+  insert into membership_applications(shop_id,line_uid,display_name,state,member_id)
+    values(shop,customer,'existing customer','Approved','M0005');
+  assert public.manage_promoter_signup_invite(shop,lead_uid,'issue',false,null,.01,terms,null,null)->>'code'='TEAM_LEADER_REQUIRED';
+  assert public.manage_promoter_team(shop,lead_uid,'enable','M0001',null,null,null,null,false)->>'code'='TEAM_ACCESS_REQUIRED';
+  assert public.manage_promoter_team(shop,admin_uid,'enable','M0001',null,null,null,null,true)->>'code'='OK';
+  assert (public.manage_promoter_team(shop,lead_uid,'read',null,null,null,null,null,false)->>'can_manage')::boolean;
+  assert not (public.manage_promoter_team(shop,promoter,'read',null,null,null,null,null,false)->>'can_manage')::boolean;
+
+  token := (public.manage_promoter_signup_invite(shop,lead_uid,'issue',false,null,.01,terms,null,null)->>'invite_id')::uuid;
+  assert public.manage_promoter_signup_invite(shop,stranger,'accept_existing',true,token,null,null,null,null)->>'code'='LINE_FRIEND_REQUIRED';
+  assert not exists (select 1 from users where shop_id=shop and uid=stranger);
+  r := public.manage_promoter_signup_invite(shop,customer,'preview',false,token,null,null,null,null);
+  assert (r->>'requires_approval')::boolean;
+  r := public.manage_promoter_signup_invite(shop,customer,'accept',false,token,null,null,null,null);
+  assert r->>'request_state'='AwaitingApproval';
+  assert (select role from users where shop_id=shop and uid=customer)='Customer';
+  assert not exists(select 1 from shop_finance_private.current_promoter_team_assignments where shop_id=shop and promoter_uid=customer);
+  select id::text into request_id from shop_finance_private.promoter_team_requests where shop_id=shop and promoter_uid=customer;
+  assert public.manage_promoter_team(shop,admin_uid,'approve',request_id,null,null,null,null,true)->>'state'='Approved';
+  assert (select role from users where shop_id=shop and uid=customer)='Promoter';
+  assert (select leader_uid from shop_finance_private.current_promoter_team_assignments where shop_id=shop and promoter_uid=customer)=lead_uid;
+  assert (public.manage_promoter_signup_invite(shop,customer,'preview',false,token,null,null,null,null)->>'accepted')::boolean;
+
+  token := (public.manage_promoter_signup_invite(shop,lead_uid,'issue',false,null,.01,terms,null,null)->>'invite_id')::uuid;
+  assert public.manage_promoter_signup_invite(shop,promoter,'accept',false,token,null,null,null,null)->>'request_state'='AwaitingApproval';
+  assert not exists(select 1 from shop_finance_private.current_promoter_team_assignments where shop_id=shop and promoter_uid=promoter);
+  select id::text into request_id from shop_finance_private.promoter_team_requests where shop_id=shop and promoter_uid=promoter;
+  assert public.manage_promoter_team(shop,admin_uid,'approve',request_id,null,null,null,null,true)->>'state'='Approved';
+
+  token := (public.manage_promoter_signup_invite(shop,lead_uid,'issue',false,null,.01,terms,null,null)->>'invite_id')::uuid;
+  assert not (public.manage_promoter_signup_invite(shop,stranger,'preview',false,token,null,null,null,null)->>'requires_approval')::boolean;
+  assert public.manage_promoter_signup_invite(shop,stranger,'accept_existing',false,token,null,null,null,null)->>'code'='LINE_FRIEND_REQUIRED';
+  assert (public.manage_promoter_signup_invite(shop,stranger,'accept',false,token,null,null,'new',null)->>'accepted')::boolean;
+  assert (select role from users where shop_id=shop and uid=stranger)='Promoter';
+
+  token := (public.manage_promoter_signup_invite(shop,lead_uid,'issue',false,null,.01,terms,null,null)->>'invite_id')::uuid;
+  insert into shop_oa_member_links values (shop,other,bot,'U'||repeat('8',32));
+  assert public.manage_promoter_signup_invite(shop,'U'||repeat('8',32),'accept_existing',true,token,null,null,null,null)->>'request_state'='AwaitingApproval';
+  assert (select accepted_by from shop_finance_private.promoter_signup_invites where id=token)=other;
+  assert public.manage_promoter_team(shop,admin_uid,'disable','M0001',null,null,null,null,true)->>'code'='OK';
+  assert public.manage_promoter_signup_invite(shop,lead_uid,'issue',false,null,.01,terms,null,null)->>'code'='TEAM_LEADER_REQUIRED';
+  assert (select leader_uid from shop_finance_private.current_promoter_team_assignments where shop_id=shop and promoter_uid=customer)=lead_uid;
+end;
+$leader_enrollment$;

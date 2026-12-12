@@ -18,7 +18,7 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
   });
   const messages = {
     TEAM_PROMOTER_REQUIRED: 'กรุณาใช้รหัสสมาชิกที่มีสิทธิ์ Promoter และยัง Active ในร้านนี้',
-    TEAM_LEADER_REQUIRED: 'กรุณาเลือก Promoter ที่ Active ในร้านนี้',
+    TEAM_LEADER_REQUIRED: 'กรุณาเลือก Promoter ที่ Active และได้รับสิทธิ์หัวหน้าทีมจาก Admin',
     TEAM_MEMBER_MUST_LEAVE: 'ให้ Admin นำบัญชีนี้ออกจากทีมเดิมก่อนสร้างทีมของตัวเอง',
     TEAM_SINGLE_LEVEL: 'เพิ่มตัวเองเป็นลูกทีมไม่ได้ และผู้แนะนำที่ดูแลลูกทีมอยู่แล้วเข้าทีมอื่นไม่ได้',
     TEAM_ADMIN_TRANSFER_REQUIRED: 'คนนี้อยู่ทีมอื่นแล้ว ให้ Admin เป็นผู้ย้ายทีม',
@@ -88,7 +88,7 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
     body.replaceChildren();
     // The old database attaches members immediately. Never submit a team
     // change from this page until the consent-enabled response is available.
-    if (!Array.isArray(data.requests)) {
+    if (!Array.isArray(data.requests) || data.leader_selection_required !== true) {
       body.append(create('p', 'ระบบทีมกำลังรออัปเดตขั้นตอนยินยอม กรุณาติดต่อ Admin ของร้าน'));
       return;
     }
@@ -159,8 +159,31 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
     }
 
     if (!editingCurrentMonth) return;
-    if (!admin && !data.can_manage) {
-      body.append(create('p', messages.TEAM_MEMBER_MUST_LEAVE));
+    if (admin) {
+      const leaderForm = create('form');
+      leaderForm.className = 'form-group';
+      leaderForm.append(create('h3', 'กำหนดหัวหน้าทีม'));
+      const code = field(leaderForm, 'รหัส Promoter หลักของร้าน', 'text', 'leader');
+      const choice = create('select');
+      choice.className = 'form-control';
+      choice.setAttribute('aria-label', 'สิทธิ์หัวหน้าทีม');
+      for (const [value, text] of [['enable','เปิดสิทธิ์หัวหน้าทีม'],['disable','ปิดสิทธิ์หัวหน้าทีม']]) {
+        const option = create('option', text);
+        option.value = value;
+        choice.append(option);
+      }
+      leaderForm.append(choice, button('บันทึกสิทธิ์หัวหน้าทีม', null, 'submit'));
+      leaderForm.onsubmit = event => {
+        event.preventDefault();
+        const memberId = parseMemberCode(shopId, code.value);
+        if (!memberId) { status.textContent = messages.TEAM_PROMOTER_REQUIRED; return; }
+        if (choice.value === 'disable' && !confirm('ปิดสิทธิ์สร้างคำเชิญใหม่ของหัวหน้าทีมนี้?')) return;
+        void run(choice.value, { member_id: memberId });
+      };
+      body.append(leaderForm);
+    } else if (!data.can_manage) {
+      body.append(create('p', data.own_leader_id ? 'ผู้แนะนำร่วมทีม · ' + formatMemberCode(shopId,data.own_leader_id)
+        : 'Promoter หลักของร้าน · Admin เป็นผู้กำหนดสิทธิ์หัวหน้าทีม'));
       return;
     }
     const form = create('form');
@@ -274,7 +297,7 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
           status.textContent = messages[error.message] || 'สร้างลิงก์เชิญไม่สำเร็จ';
         } finally { issue.disabled = false; }
       });
-      form.append(create('p', 'สำหรับคนใหม่ ตั้งส่วนแบ่งด้านบนแล้วสร้าง QR ได้เลย ช่องรหัสสมาชิกใช้กับสมาชิกเดิม'),
+      form.append(create('p', 'ตั้งส่วนแบ่งแล้วสร้าง QR ได้เลย สมาชิกใหม่เข้าทันที ส่วนสมาชิกเดิมกดยินยอมแล้วรอ Admin'),
         issue, qr, output, expiry, copyInvite);
     }
     form.append(create('p', 'สมาชิกเดิมต้องเป็น Promoter ที่ Active ก่อนส่งคำขอ แล้วจึงกดยินยอมและรอ Admin อนุมัติ'));
