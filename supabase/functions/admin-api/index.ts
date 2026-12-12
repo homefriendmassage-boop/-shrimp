@@ -599,8 +599,8 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true, board: result.data });
       }
       if (input.action === 'player_entry') return reply(await playerEntry(shopId));
-      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
-      if (!['platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
+      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
+      if (!['platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
       const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
       const teamInvite = input.action === 'promoter_team_invite';
       const staffLinkNative = input.action === 'staff_line_link' && ['preview','accept'].includes(input.operation);
@@ -738,12 +738,17 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         }
         if (canInvite) {
           const managed = await db.from('shops').select('shop_id,shop_name,status,line_oa_token,line_oa_bot_uid,live_enabled,line_notifications_enabled,membership_notice_recipient_uid,admin_group_id').order('shop_id');
-          const liveSettings = await db.from('shop_live_links').select('shop_id,live_url');
-          if (managed.error || liveSettings.error) fail('SHOP_PORTAL_UNAVAILABLE', 500);
+          const [liveSettings, branchRequests] = await Promise.all([
+            db.from('shop_live_links').select('shop_id,live_url'),
+            db.from('platform_branch_requests').select('source_shop_id').is('invite_id', null),
+          ]);
+          if (managed.error || liveSettings.error || branchRequests.error) fail('SHOP_PORTAL_UNAVAILABLE', 500);
           const liveLinks = new Map((liveSettings.data ?? []).map(row => [row.shop_id, row.live_url]));
+          const branchPending = new Set((branchRequests.data ?? []).map(row => row.source_shop_id));
           platformShops = (managed.data ?? []).map(({ line_oa_token, line_oa_bot_uid, ...shop }) => ({
             ...shop, oa_configured: Boolean(line_oa_bot_uid || line_oa_token?.trim()),
             live_url: liveLinks.get(shop.shop_id) ?? null,
+            branch_pending: branchPending.has(shop.shop_id),
             ...planDetails(shop.shop_id),
           }));
         }
@@ -926,6 +931,40 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         if (!saved.data) fail('SHOP_OR_OA_NOT_READY', 409);
         return reply({ ok: true });
       }
+      if (input.action === 'platform_branch_request' || input.action === 'platform_pro_reward') {
+        if (!/^SHOP_[0-9]{3,24}$/.test(shopId) || shopId === 'SHOP_000') fail('SHOP_INVALID');
+        const operation = input.operation;
+        if (input.action === 'platform_pro_reward') {
+          if (!await canCreateShop()) fail('PLATFORM_ADMIN_REQUIRED', 403);
+          const result = await db.rpc('grant_platform_pro_reward', { p_source: shopId, p_actor: identity.sub });
+          if (result.error) fail('SHOP_PORTAL_UNAVAILABLE', 500);
+          if (result.data?.code !== 'OK') fail(result.data?.code || 'REWARD_NOT_ELIGIBLE', 409);
+          return reply({ ok: true, ...result.data });
+        }
+        if (operation === 'approve') {
+          if (!await canCreateShop()) fail('PLATFORM_ADMIN_REQUIRED', 403);
+        } else {
+          if (!['read','request'].includes(operation)) fail('INVALID_ACTION');
+          const owner = await db.from('users').select('uid').eq('shop_id', shopId).eq('uid', identity.sub)
+            .eq('member_id','M0000').eq('status','Active').in('role',['Admin','Superadmin']).maybeSingle();
+          if (owner.error) fail('SHOP_PORTAL_UNAVAILABLE', 500);
+          if (!owner.data) fail('ADMIN_REQUIRED', 403);
+        }
+        if (operation !== 'read') {
+          const result = await db.rpc('manage_platform_branch_request', {
+            p_shop: shopId, p_actor: identity.sub, p_approve: operation === 'approve',
+          });
+          if (result.error) fail('SHOP_PORTAL_UNAVAILABLE', 500);
+          if (!result.data) fail('BRANCH_REQUEST_UNAVAILABLE', 409);
+          if (operation === 'approve') return reply({ ok: true });
+        }
+        const branch = await db.from('platform_branch_requests')
+          .select('id,invite:platform_shop_invites(invite_id,shop_id,expires_at)')
+          .eq('source_shop_id',shopId).eq('owner_uid',identity.sub)
+          .order('created_at',{ ascending:false }).limit(1).maybeSingle();
+        if (branch.error) fail('SHOP_PORTAL_UNAVAILABLE', 500);
+        return reply({ ok: true, branch: branch.data });
+      }
       if (input.action === 'platform_issue_shop_invite') {
         const referrer = typeof input.referrer_shop_id === 'string' ? input.referrer_shop_id.trim().toUpperCase() : '';
         if (!/^SHOP_[A-Z0-9]{3,24}$/.test(referrer)) fail('REFERRER_INVALID');
@@ -935,11 +974,11 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             .eq('member_id', 'M0000').eq('status', 'Active').in('role', ['Admin', 'Superadmin']).maybeSingle(),
         ]);
         if (shop.error || owner.error) fail('SHOP_PORTAL_UNAVAILABLE', 500);
-        const ownBranch = input.own_branch === true;
-        const platformDemoInvite = !ownBranch && !owner.data && referrer === 'SHOP_000' && await canCreateShop();
+        if (input.own_branch === true) fail('BRANCH_APPROVAL_REQUIRED', 403);
+        const platformDemoInvite = !owner.data && referrer === 'SHOP_000' && await canCreateShop();
         if ((!owner.data && !platformDemoInvite) || String(shop.data?.status).toLowerCase() !== 'active') fail('REFERRER_INVALID', 403);
         const invite = await db.from('platform_shop_invites').insert({
-          created_by: claims.sub, referrer_shop_id: referrer, referral_tier: ownBranch ? null : 'standard', ...(ownBranch ? { own_branch: true, referrer_shop_id: null } : {}),
+          created_by: claims.sub, referrer_shop_id: referrer, referral_tier: 'standard',
         })
           .select('invite_id,expires_at').single();
         if (invite.error || !invite.data) fail('INVITE_CREATE_FAILED', 500);
@@ -954,7 +993,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         if (!invite.data || (invite.data.own_branch && invite.data.created_by !== claims.sub)) fail('INVITE_INVALID', 404);
         if (invite.data.shop_id && invite.data.redeemed_by !== claims.sub) fail('INVITE_USED', 409);
         if (!invite.data.shop_id && Date.parse(invite.data.expires_at) <= Date.now()) fail('INVITE_EXPIRED', 409);
-        return reply({ ok: true, referrer_shop_id: invite.data.referrer_shop_id });
+        return reply({ ok: true, referrer_shop_id: invite.data.referrer_shop_id, own_branch: invite.data.own_branch });
       }
       if (input.action === 'platform_issue_admin_invite') {
         const memberCode = parseMemberCode(shopId, input.member_id);
@@ -1003,7 +1042,14 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             !/^\+?[0-9]{8,15}$/.test(phone) || !/^U[0-9a-f]{32}$/.test(claims.sub)) {
           fail('SHOP_DETAILS_INVALID');
         }
-        const plan = input.plan_code;
+        const inviteInfo = await db.from('platform_shop_invites').select('own_branch').eq('invite_id', invite).maybeSingle();
+        if (inviteInfo.error) fail('SHOP_CREATE_FAILED', 500);
+        if (inviteInfo.data?.own_branch) {
+          const approved = await db.from('platform_branch_requests').select('id').eq('invite_id', invite).maybeSingle();
+          if (approved.error) fail('SHOP_CREATE_FAILED', 500);
+          if (!approved.data) fail('INVITE_INVALID', 409);
+        }
+        const plan = inviteInfo.data?.own_branch ? 'pro' : input.plan_code;
         const hasPlan = plan !== undefined;
         if (hasPlan && !['free', 'starter', 'basic', 'pro'].includes(plan)) fail('PLAN_INVALID');
         const result = await db.rpc(hasPlan ? 'redeem_platform_shop_invite_with_plan' : 'redeem_platform_shop_invite', {
@@ -1013,7 +1059,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         if (result.error) fail('SHOP_CREATE_FAILED', 500);
         if (['INVITE_INVALID', 'INVITE_EXPIRED', 'INVITE_USED'].includes(result.data?.code)) fail(result.data.code, 409);
         if (result.data?.code !== 'CREATED') fail('SHOP_CREATE_FAILED', 500);
-        return reply({ ok: true, shop_id: result.data.shop_id, status: 'Inactive', plan_code: result.data.plan_code });
+        return reply({ ok: true, shop_id: result.data.shop_id, status: 'Inactive', own_branch: Boolean(inviteInfo.data?.own_branch), plan_code: result.data.plan_code });
       }
       const verifyGuestTableQr = async table => {
         if (input.table_day !== tableDay()) fail('TABLE_QR_EXPIRED', 409);

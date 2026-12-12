@@ -3,7 +3,7 @@ create role anon;
 create role authenticated;
 create role service_role;
 create schema shop_finance_private;
-create table public.shops (shop_id text primary key,status text);
+create table public.shops (shop_id text primary key,status text,line_oa_bot_uid text);
 create table public.wallet_receiving_accounts(bank_code text,bank_number text,enabled boolean);
 create table public.slip_verifications(transaction_ref text);
 create table public.wallet_slip_credits(shop_id text);
@@ -96,3 +96,55 @@ begin
   assert (public.read_shop_plan_features('SHOP_003')->>'promoters')::boolean;
 end;
 $test$;
+
+-- Managed onboarding and awards use the same paid-period ledger.
+create table public.platform_shop_invites (
+  invite_id uuid primary key default gen_random_uuid(),
+  created_by text not null, own_branch boolean not null default false,
+  expires_at timestamptz not null default now()+interval '2 days',
+  shop_id text unique, referrer_shop_id text, redeemed_by text
+);
+create table public.users (uid text,shop_id text,member_id text,role text,status text);
+\ir ../supabase/migrations/20261213090000_managed_shop_branches.sql
+
+do $branch_test$
+declare
+  request_id uuid;
+  branch_invite uuid;
+  old_end timestamptz;
+  reward jsonb;
+begin
+  insert into users values('owner','SHOP_001','M0000','Admin','Active');
+  assert public.manage_platform_branch_request('SHOP_001','intruder',false) is null;
+  assert public.manage_platform_branch_request('SHOP_001','platform-admin',true) is null;
+  request_id := public.manage_platform_branch_request('SHOP_001','owner',false);
+  assert request_id is not null;
+  assert public.manage_platform_branch_request('SHOP_001','owner',false)=request_id;
+  assert not exists(select 1 from platform_shop_invites);
+  branch_invite := public.manage_platform_branch_request('SHOP_001','platform-admin',true);
+  assert (select created_by='owner' and own_branch from platform_shop_invites where invite_id=branch_invite);
+  assert public.manage_platform_branch_request('SHOP_001','platform-admin',true)=branch_invite;
+
+  insert into shops values('SHOP_021','Inactive',null),('SHOP_022','active','oa-new'),('SHOP_023','active','oa-self');
+  update platform_shop_invites set shop_id='SHOP_021',redeemed_by='owner' where invite_id=branch_invite;
+  assert public.grant_platform_pro_reward('SHOP_021','platform-admin')->>'code'='REWARD_SHOP_NOT_READY';
+  update shops set line_oa_bot_uid='oa-branch' where shop_id='SHOP_021';
+  reward := public.grant_platform_pro_reward('SHOP_021','platform-admin');
+  assert reward->>'code'='OK';
+  assert (reward->>'ends_at')::timestamptz-(reward->>'starts_at')::timestamptz=interval '30 days';
+  assert (select status='active' from shops where shop_id='SHOP_021');
+  assert public.read_shop_plan_features('SHOP_021',clock_timestamp())->>'monthly_remaining'='500';
+  assert public.grant_platform_pro_reward('SHOP_021','platform-admin')=reward;
+
+  insert into platform_shop_invites(created_by,shop_id,referrer_shop_id,redeemed_by)
+    values('owner','SHOP_022','SHOP_001','new-owner'),('owner','SHOP_023','SHOP_001','owner');
+  select paid_until into old_end from platform_billing_state where shop_id='SHOP_001';
+  reward := public.grant_platform_pro_reward('SHOP_022','platform-admin');
+  assert reward->>'code'='OK';
+  assert (reward->>'starts_at')::timestamptz=old_end;
+  assert public.read_shop_plan_features('SHOP_001',old_end)->>'plan_code'='pro';
+  assert public.read_shop_plan_features('SHOP_001',old_end)->>'monthly_remaining'='500';
+  assert public.grant_platform_pro_reward('SHOP_022','platform-admin')=reward;
+  assert public.grant_platform_pro_reward('SHOP_023','platform-admin')->>'code'='REWARD_NOT_ELIGIBLE';
+end;
+$branch_test$;
