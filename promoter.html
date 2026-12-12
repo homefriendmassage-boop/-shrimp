@@ -6,7 +6,8 @@
   <title>ระบบผู้แนะนำ (Promoter)</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="promoter-team.js?v=4"></script>
+  <script src="promoter-team.js?v=5"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" defer></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <style>
@@ -26,6 +27,8 @@
     #shareReferralFlex { margin-top: 10px; background: #06c755; color: #062b17; }
     .feedback { color: #cbd5e1; margin: 8px 0 0; }
     .btn:disabled { opacity: .55; cursor: default; }
+    .team-invite-qr { width:fit-content; max-width:100%; box-sizing:border-box; margin-inline:auto; padding:12px; border-radius:8px; background:#fff; }
+    .team-invite-qr img, .team-invite-qr canvas { max-width:100%; height:auto; }
     .wallet-box { background: #0f111a; border: 1px solid #ec4899; padding: 20px; border-radius: 12px; text-align: center; margin-bottom: 15px; }
   </style>
 </head>
@@ -53,6 +56,7 @@
         <div style="color: #94a3b8; font-size: 0.9rem;">โบนัสผู้แนะนำ</div>
         <div id="promoterWallet" style="font-size: 2.5rem; font-weight: bold; color: #10b981; margin-top: 5px;">฿0.00</div>
         <div style="font-size: 0.8rem; color: #ec4899; margin-top: 8px;">ผู้แนะนำ: <span id="promoterName">กำลังโหลด...</span></div>
+        <div>รหัสสมาชิก <strong id="promoterMemberCode"></strong></div>
       </div>
       <p>ค่าแนะนำเข้ากระเป๋าโบนัสเมื่อตัดผล ถอนทีละ 100 บาท วันละ 1 ครั้ง เริ่มวันใหม่ 06:00 น. ค่าบริการ 10%</p>
       <button id="withdrawBonusOpen" class="btn bg-pink" type="button" aria-expanded="false" aria-controls="withdrawBonusForm" disabled>ถอนเงิน</button>
@@ -70,7 +74,7 @@
 
     <div class="card">
       <h3 style="margin-top: 0; border-bottom: 1px dashed #2a2d3d; padding-bottom: 10px;" class="text-pink">
-          <i class="fa-solid fa-link"></i> ลิงก์ชวนเพื่อนของคุณ
+          <i class="fa-solid fa-link"></i> ลิงก์และ QR ชวนลูกค้า
       </h3>
       <p style="font-size: 0.9rem; color: #94a3b8;">ให้เพื่อนของคุณสแกน QR Code หรือกดลิงก์ด้านล่างเพื่อเข้าเล่น ถ้าเพื่อนเปิดลิงก์หรือ QR ของคุณเป็นคนแรกในร้านหลัง 06:00 น. คุณจะได้ค่าแนะนำจากบิลที่ชนะในวันบัญชีนั้น ทั้งบิลส่วนตัวและบิลที่เพื่อนลงเองหลังสแกน QR โต๊ะ ลิงก์และ QR เดิมใช้ได้ทุกวัน</p>
       
@@ -296,6 +300,7 @@
         }
 
         document.getElementById('promoterName').innerText = user.display_name;
+        byId('promoterMemberCode').textContent = formatMemberCode(currentShopId, user.member_id);
         document.getElementById('promoterWallet').textContent = money(user.commission_balance);
         openWithdraw.disabled = false;
         shopName = result.shop_name || shopName;

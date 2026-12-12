@@ -224,6 +224,11 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
       output.hidden = true;
       output.setAttribute('aria-label', 'ลิงก์เชิญสมาชิกใหม่');
       const expiry = create('p');
+      const qr = create('div');
+      qr.className = 'team-invite-qr';
+      qr.setAttribute('role', 'img');
+      qr.setAttribute('aria-label', 'QR สำหรับเชิญสมาชิกใหม่เข้าทีมผู้แนะนำ');
+      qr.hidden = true;
       const copyInvite = button('คัดลอกลิงก์เชิญ', async () => {
         try {
           await navigator.clipboard.writeText(output.value);
@@ -235,7 +240,7 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
         }
       });
       copyInvite.hidden = true;
-      const issue = button('สร้างลิงก์เชิญสมาชิกใหม่', async () => {
+      const issue = button('สร้าง QR และลิงก์เชิญเข้าทีม', async () => {
         const terms = readTerms();
         if (!terms || issue.disabled) return;
         issue.disabled = true;
@@ -250,13 +255,19 @@ function mountPromoterTeam(panel, shopId, { admin = false, shopLogin = false } =
             timeZone: 'Asia/Bangkok'
           });
           output.hidden = copyInvite.hidden = false;
-          status.textContent = 'สร้างลิงก์เชิญแล้ว';
+          qr.replaceChildren();
+          qr.hidden = true;
+          try {
+            new QRCode(qr, { text: url.href, width: 200, height: 200 });
+            qr.hidden = false;
+          } catch { /* The copyable invite remains available. */ }
+          status.textContent = qr.hidden ? 'สร้างลิงก์เชิญแล้ว · แสดง QR ไม่สำเร็จ' : 'สร้าง QR และลิงก์เชิญแล้ว';
         } catch (error) {
           status.textContent = messages[error.message] || 'สร้างลิงก์เชิญไม่สำเร็จ';
         } finally { issue.disabled = false; }
       });
-      form.append(create('p', 'สำหรับคนใหม่ ตั้งส่วนแบ่งด้านบนแล้วสร้างลิงก์ได้เลย ช่องรหัสสมาชิกใช้สำหรับคนที่อยู่ในร้านแล้ว'),
-        issue, output, expiry, copyInvite);
+      form.append(create('p', 'สำหรับคนใหม่ ตั้งส่วนแบ่งด้านบนแล้วสร้าง QR ได้เลย ช่องรหัสสมาชิกใช้กับสมาชิกเดิม'),
+        issue, qr, output, expiry, copyInvite);
     }
     form.append(create('p', 'สมาชิกเดิมต้องกดยินยอมเข้าทีม และให้ Admin อนุมัติ'));
     form.append(button('ส่งคำขอหรือบันทึกส่วนแบ่งเดิม', null, 'submit'));
