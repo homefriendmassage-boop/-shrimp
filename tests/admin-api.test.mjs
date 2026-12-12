@@ -786,6 +786,7 @@ test('an active Promoter cannot place a private or scanned-table bet', async () 
 
 test('new Promoter invitations verify the configured shop channel before accepting an unmapped LINE account', async () => {
   const calls = [];
+  let existing = false;
   const uid = 'U' + '1'.repeat(32);
   const inviteId = '00000000-0000-0000-0000-000000000042';
   const handler = makeHandler({
@@ -811,7 +812,7 @@ test('new Promoter invitations verify the configured shop channel before accepti
       async rpc(name, args) {
         assert.equal(name, 'manage_promoter_signup_invite');
         calls.push(args);
-        return { data: { code: 'OK' } };
+        return { data: { code: 'OK', requires_approval: existing } };
       }
     })
   });
@@ -823,8 +824,13 @@ test('new Promoter invitations verify the configured shop channel before accepti
   assert.equal((await (await send({ shop_login: true })).json()).code, 'LINE_FRIEND_REQUIRED');
   assert.equal((await send({ shop_login: true, operation: 'preview' })).status, 200);
   assert.equal((await send({ shop_login: true, line_access_token: 'friendship-proof' })).status, 200);
+  existing = true;
+  assert.equal((await send({ shop_login: true })).status, 200);
   assert.deepEqual(calls.map(({ p_uid, p_id, p_action, p_native }) => [p_uid, p_id, p_action, p_native]), [
     [uid, inviteId, 'preview', true],
-    [uid, inviteId, 'accept', true]
+    [uid, inviteId, 'preview', true],
+    [uid, inviteId, 'accept', true],
+    [uid, inviteId, 'preview', true],
+    [uid, inviteId, 'accept_existing', true]
   ]);
 });

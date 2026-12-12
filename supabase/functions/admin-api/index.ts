@@ -620,17 +620,24 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             (operation === 'issue'
               ? !Number.isFinite(base_rate) || !Array.isArray(tiers) || tiers.length > 3
               : typeof invite_id !== 'string' || !shopInviteIdPattern.test(invite_id))) fail('TEAM_INVITE_INVALID');
-        if (shopLogin && operation === 'accept' &&
-            !await hasVerifiedFriendship(input.line_access_token, clientId, identity.sub, fetcher)) {
-          fail('LINE_FRIEND_REQUIRED', 403);
-        }
-        const result = await db.rpc('manage_promoter_signup_invite', {
+        const inviteArgs = {
           p_shop: shopId, p_uid: claims.sub, p_action: operation, p_native: shopLogin,
           p_id: operation === 'issue' ? null : invite_id, p_base: operation === 'issue' ? base_rate : null,
           p_tiers: operation === 'issue' ? tiers : null,
           p_name: typeof identity.name === 'string' ? identity.name.slice(0, 80) : null,
           p_picture: lineProfilePicture(identity.picture),
-        });
+        };
+        if (shopLogin && operation === 'accept' &&
+            !await hasVerifiedFriendship(input.line_access_token, clientId, identity.sub, fetcher)) {
+          const preview = await db.rpc('manage_promoter_signup_invite', { ...inviteArgs, p_action: 'preview' });
+          if (preview.error) fail('TEAM_INVITE_UNAVAILABLE', 500);
+          if (preview.data?.code !== 'OK') fail(preview.data?.code || 'TEAM_INVITE_UNAVAILABLE', 409);
+          if (!preview.data.requires_approval && !preview.data.request_state && !preview.data.accepted) {
+            fail('LINE_FRIEND_REQUIRED', 403);
+          }
+          inviteArgs.p_action = 'accept_existing';
+        }
+        const result = await db.rpc('manage_promoter_signup_invite', inviteArgs);
         if (result.error) fail('TEAM_INVITE_UNAVAILABLE', 500);
         if (result.data?.code !== 'OK') fail(result.data?.code || 'TEAM_INVITE_UNAVAILABLE', 409);
         return reply({ ok: true, ...result.data });
@@ -1070,7 +1077,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       if (input.action === 'promoter_team') {
         const { operation, member_id, leader_id, base_rate, tiers, month, request_id } = input;
         const decision = ['consent','decline','approve','reject'].includes(operation);
-        if (!['read','assign','remove'].includes(operation) && !decision) fail('TEAM_REQUEST_INVALID');
+        if (!['read','assign','remove','enable','disable'].includes(operation) && !decision) fail('TEAM_REQUEST_INVALID');
         if ((decision && (typeof request_id !== 'string' || !shopInviteIdPattern.test(request_id))) ||
             [member_id, leader_id].some(id => id != null && (typeof id !== 'string' || !/^M[0-9]{4,19}$/.test(id))) ||
             (month != null && (typeof month !== 'string' || !/^[1-9]\d{3}-(?:0[1-9]|1[0-2])-01$/.test(month))) ||
