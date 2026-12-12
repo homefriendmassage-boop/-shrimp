@@ -208,7 +208,11 @@
         </label>
         <button class="secondary" type="button" data-capture="group">ดึง Group ID</button>
         <small>ให้เจ้าของร้านเพิ่ม OA เป็นเพื่อน ส่วนกลุ่มให้เปิด Allow bot to join group chats แล้วเชิญ OA ของร้านเข้ากลุ่ม</small>
-        <section id="notice-capture" hidden>
+        <p>รายการสมาชิกใหม่ ฝากเงินรอตรวจ และถอนเงินจะแจ้งเข้ากลุ่มร้าน ถ้ายังไม่มีกลุ่ม ระบบจะแจ้งผู้รับที่ตั้งไว้</p>
+        <label>เวลาเปิดรับจัดการถอนเงิน <input type="time" name="wallet_notice_open"></label>
+        <label>เวลาปิดรับจัดการถอนเงิน <input type="time" name="wallet_notice_close"></label>
+        <small>ใช้เวลาไทย ระบบแจ้งเจ้าของเมื่อรายการถอนค้างครบ 30 นาทีในเวลาทำการ เว้นว่างทั้งสองช่องหากรับจัดการตลอด 24 ชั่วโมง</small>
+        <section id="notice-capture"  hidden>
           <p id="notice-capture-help"></p>
           <label>ข้อความสำหรับส่งใน LINE <input id="notice-capture-code" readonly></label>
           <button id="notice-copy" class="secondary" type="button">คัดลอกข้อความ</button>
@@ -308,6 +312,7 @@
       INVITE_EXPIRED: 'คำเชิญหมดอายุแล้ว กรุณาขอลิงก์ใหม่',
       INVITE_USED: 'คำเชิญนี้ถูกใช้แล้ว กรุณาขอลิงก์ใหม่',
       SHOP_OR_OA_NOT_READY: 'ร้านนี้ยังไม่พร้อมเปิด กรุณาตรวจการตั้งค่า LINE OA',
+      WALLET_NOTICE_HOURS_INVALID: 'ระบุเวลาเปิดและปิดให้ครบ และให้เวลาทำการอย่างน้อย 30 นาที',
       NOTICE_RECIPIENT_INVALID: 'กรุณากรอก LINE User ID ที่ขึ้นต้นด้วย U ตามด้วยอักขระ 32 ตัว',
       NOTICE_GROUP_NOT_FOUND: 'OA ร้านนี้ยังเข้าถึงกลุ่มนี้ไม่ได้ กรุณาเชิญ OA เข้ากลุ่มก่อน',
       NOTICE_CAPTURE_EXPIRED: 'รหัสดึง ID หมดอายุ กรุณาสร้างใหม่',
@@ -477,6 +482,8 @@
       byId('notice-title').textContent = 'ผู้รับแจ้งเตือน LINE · ' + shop.shop_name;
       noticeForm.elements.recipient_uid.value = shop.membership_notice_recipient_uid || '';
       noticeForm.elements.group_id.value = shop.admin_group_id || '';
+      noticeForm.elements.wallet_notice_open.value = (shop.wallet_notice_open || '').slice(0,5);
+      noticeForm.elements.wallet_notice_close.value = (shop.wallet_notice_close || '').slice(0,5);
       noticeCapture = null;
       byId('notice-capture').hidden = true;
       byId('notice-status').textContent = '';
@@ -543,6 +550,8 @@
           target_shop_id: noticeShopId,
           recipient_uid: noticeForm.elements.recipient_uid.value,
           group_id: noticeForm.elements.group_id.value,
+          wallet_notice_open: noticeForm.elements.wallet_notice_open.value,
+          wallet_notice_close: noticeForm.elements.wallet_notice_close.value,
         });
         feedback.textContent = 'บันทึกผู้รับแจ้งเตือนแล้ว';
         await loadPortal().catch(() => {});

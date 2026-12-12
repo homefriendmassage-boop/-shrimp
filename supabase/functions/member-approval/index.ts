@@ -75,14 +75,13 @@ function membershipFlex(shop, application, kind, override) {
   if (submitted) url.searchParams.set('tab', 'pending');
   const details = [
     shop.shop_name || 'บ่อตกกุ้ง',
-    'สมาชิก: ' + (application.display_name || 'สมาชิก'),
+    ...(!submitted ? ['สมาชิก: ' + (application.display_name || 'สมาชิก')] : []),
     'รหัสสมาชิก: ' + (formatMemberCode(shop.shop_id, application.member_id) || '—')
   ];
   return {
     type: 'flex', altText: title,
     contents: {
       type: 'bubble',
-      ...(submitted && linePicture(application.profile_pic) ? { hero: { type: 'image', url: linePicture(application.profile_pic), size: 'full', aspectRatio: '2:1', aspectMode: 'cover' } } : {}),
       body: {
         type: 'box', layout: 'vertical', spacing: 'md',
         contents: [
@@ -120,7 +119,8 @@ async function deliverNotification(db, shop, application, kind, manual = false) 
       to = target.data;
     }
     if (kind === 'submitted') {
-      to = shop.membership_notice_recipient_uid || shop.admin_group_id;
+      to = /^C[0-9a-f]{32}$/i.test(shop.admin_group_id || '')
+        ? shop.admin_group_id : shop.membership_notice_recipient_uid;
       if (!to) try {
         const owners = JSON.parse(Deno.env.get('MEMBERSHIP_OWNER_UIDS') || '{}');
         to = owners?.[shop.shop_id];
