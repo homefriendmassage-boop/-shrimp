@@ -115,8 +115,9 @@ function createPlatformBilling(dialog, onPaid) {
     const data = await request('summary');
     const products = new Map(data.products.map(product => [product.sku, product]));
     const plan = products.get(data.current_plan);
-    byId('billing-plan').textContent = plan
-      ? plan.label + ' · ' + (Date.parse(data.paid_until) > Date.now() ? 'ใช้ได้ถึง ' : 'ครบกำหนด ') + formatDate(data.paid_until)
+    const periodEnd = data.period_end || data.paid_until;
+    byId('billing-plan').textContent = plan && periodEnd
+      ? plan.label + ' · ' + (Date.parse(periodEnd) > Date.now() ? 'ใช้ได้ถึง ' : 'ครบกำหนด ') + formatDate(periodEnd)
       : data.requested_plan === 'free' ? 'แพ็กเกจ Free' : 'เลือกแพ็กเกจรายเดือน';
     byId('billing-next-plan').textContent = data.next_plan && data.next_start
       ? 'รอบถัดไป ' + (products.get(data.next_plan)?.label || data.next_plan) + ' เริ่ม ' + formatDate(data.next_start) : '';
