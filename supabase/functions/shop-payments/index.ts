@@ -142,6 +142,10 @@ export function createShopPaymentsHandler({ env, fetcher = fetch, createDb = cre
         const mapped = await db.rpc('resolve_shop_oa_member', { p_shop: shop, p_oa_uid: uid });
         if (mapped.error || !uidPattern.test(mapped.data)) return fail('PLAYER_ACCESS_REQUIRED', 403);
         uid = mapped.data;
+      } else if (staff) {
+        const mapped = await db.rpc('resolve_shop_staff_line', { p_shop: shop, p_admin_uid: uid });
+        if (mapped.error) return fail('PAYMENTS_UNAVAILABLE', 503);
+        uid = mapped.data || uid;
       }
       const [member, store] = await Promise.all([
         db.from('users').select('role,status,member_id,credit_balance,commission_balance,backer_wallet').eq('shop_id', shop).eq('uid', uid).maybeSingle(),

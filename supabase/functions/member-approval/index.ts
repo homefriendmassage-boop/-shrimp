@@ -202,10 +202,20 @@ Deno.serve(async req => {
       return reply({ ok: true, shop_name: label?.trim() ?? null });
     }
     if (isAdmin) {
-      const staff = await db.from('users').select('role,status').eq('uid', uid).eq('shop_id', shopId).maybeSingle();
+      const readStaff = () => db.from('users').select('role,status').eq('uid', uid).eq('shop_id', shopId).maybeSingle();
+      let staff = await readStaff();
       if (staff.error) return error('DATABASE_ERROR', 500);
+      if (staff.data?.status !== 'Active' || !['Admin','Superadmin'].includes(staff.data.role)) {
+        const linked = await db.rpc('resolve_shop_staff_line', { p_shop: shopId, p_admin_uid: uid });
+        if (linked.error) return error('DATABASE_ERROR', 500);
+        if (linked.data && linked.data !== uid) {
+          uid = linked.data;
+          staff = await readStaff();
+          if (staff.error) return error('DATABASE_ERROR', 500);
+        }
+      }
       const legacyAdmin = staff.data?.status === 'Active' && ['Admin', 'Superadmin'].includes(staff.data.role);
-      const grant = await db.from('membership_admins').select('line_uid').eq('shop_id', shopId).eq('line_uid', uid).maybeSingle();
+      const grant = await db.from('membership_admins').select('line_uid').eq('shop_id', shopId).eq('line_uid', identity.uid).maybeSingle();
       if (grant.error) return error('ADMIN_GRANTS_UNAVAILABLE', 503);
       if (!legacyAdmin && !grant.data) return error('ADMIN_REQUIRED', 403);
       if (action === 'queue') {

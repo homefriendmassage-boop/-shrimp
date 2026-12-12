@@ -76,6 +76,7 @@ function createAdminApiClient(config, getShopId) {
     approveWalletDeposit: requestId => call({ action: 'wallet_approve_deposit', request_id: String(requestId) }),
     approveWalletWithdrawal: requestId => call({ action: 'wallet_approve_withdrawal', request_id: String(requestId) }),
     access: () => call({ action: 'access' }),
+    issueStaffLineLink: () => call({ action: 'staff_line_link', operation: 'issue' }),
     membershipSummary: () => call({ action: 'membership_summary' })
   };
 }

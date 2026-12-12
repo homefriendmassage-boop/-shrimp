@@ -6,7 +6,7 @@
   <title>Admin Panel - บ่อตกกุ้ง</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="admin-api-client.js?v=guest-bills-1"></script>
+  <script src="admin-api-client.js?v=staff-line-link-1"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -367,6 +367,7 @@
       <h2 id="adminAccessHeading" style="margin: 0; color: var(--text-main);">ไม่มีสิทธิ์เข้าถึง</h2>
       <p id="adminAccessMessage" style="color: var(--text-muted); margin-top: 10px;">คุณไม่มีสิทธิ์เข้าถึงหน้านี้ กรุณาติดต่อเจ้าของร้าน</p>
       <button id="adminSignInAgain" class="btn btn-blue hidden" type="button">เข้าสู่ระบบ LINE ใหม่</button>
+      <button id="staffLineLink" class="btn btn-blue hidden" type="button">เชื่อมบัญชี LINE ของร้าน</button>
       <a id="adminLiffLink" class="btn btn-outline hidden">เปิดผ่าน LINE LIFF</a>
     </div>
 
@@ -982,6 +983,7 @@
             return;
           }
           const accessError = await checkAdminAccess();
+          document.getElementById('staffLineLink').classList.toggle('hidden', accessError !== 'ADMIN_REQUIRED');
           if (accessError === 'LINE_AUTH_INVALID') {
             showAdminSignInError(loginTarget);
             return;
@@ -1019,6 +1021,21 @@
       }
       startAdminTimer();
     }
+
+    document.getElementById('staffLineLink').onclick = async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const result = await _supabase.issueStaffLineLink();
+        const target = new URL(playerEntryUrl(currentShopId, {}, result.player_liff_id));
+        target.searchParams.set('staff_link', result.request_id);
+        location.assign(target.href);
+      } catch (error) {
+        showAdminApiError(error.message);
+      } finally {
+        button.disabled = false;
+      }
+    };
 
     async function checkAdminAccess() {
       const staffIdentity = document.getElementById('staffIdentity');
@@ -1146,6 +1163,8 @@
 
     function showAdminApiError(code) {
       const messages = {
+        SHOP_LIFF_REQUIRED: 'ร้านนี้ยังไม่ได้ตั้งค่า LINE Login ฝั่งร้าน',
+        STAFF_LINK_UNAVAILABLE: 'เปิดการเชื่อมบัญชีไม่ได้ กรุณาลองใหม่',
         ADMIN_REQUIRED: 'บัญชี LINE นี้ยังไม่มีสิทธิ์ Admin หรือพนักงานที่ Active ในร้านนี้',
         LINE_AUTH_INVALID: 'ยืนยันบัญชี LINE ไม่สำเร็จ กรุณาปิดแล้วเปิดหน้านี้ใหม่',
         ADMIN_API_UNAVAILABLE: 'ติดต่อ admin-api ไม่สำเร็จ กรุณาตรวจการ Deploy และการตั้งค่า JWT',
