@@ -59,51 +59,6 @@ export function createShopPaymentsHandler({ env, fetcher = fetch, createDb = cre
     return 'QUEUED';
   }
 
-  async function sendBonusStaffNotice(db, shop, uid, id) {
-    const draft = await db.from('wallet_withdrawal_confirmations')
-      .select('amount,wallet_kind,request_id,staff_notice_key,staff_notice_sent_at')
-      .eq('id', id).eq('shop_id', shop).eq('uid', uid).maybeSingle();
-    if (draft.error || !draft.data) return false;
-    const item = draft.data;
-    if (item.wallet_kind !== 'bonus' || item.staff_notice_sent_at) return true;
-    if (!item.request_id) return false;
-    const settings = await db.from('shop_oa_runtime')
-      .select('line_oa_token,admin_group_id,membership_notice_recipient_uid,line_notifications_enabled,liff_id_admin')
-      .eq('shop_id', shop).maybeSingle();
-    if (settings.error || !settings.data?.line_oa_token || settings.data.line_notifications_enabled === false) return false;
-    const config = settings.data;
-    const target = /^C[0-9a-f]{32}$/i.test(config.admin_group_id || '')
-      ? config.admin_group_id : config.membership_notice_recipient_uid;
-    if (!target || !/^[CU][0-9a-f]{32}$/i.test(target)) return false;
-    const adminLiff = config.liff_id_admin || env('MEMBERSHIP_LIFF_ID_ADMIN') || '2012454809-41EMnP1K';
-    if (!/^\d+-[A-Za-z0-9]+$/.test(adminLiff)) return false;
-    const url = new URL('https://liff.line.me/' + adminLiff);
-    url.search = new URLSearchParams({ shop, tab: 'pending' }).toString();
-    const sent = await fetcher('https://api.line.me/v2/bot/message/push', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + config.line_oa_token, 'Content-Type': 'application/json',
-        'X-Line-Retry-Key': item.staff_notice_key },
-      body: JSON.stringify({ to: target, messages: [{
-        type: 'flex', altText: 'คำขอถอนโบนัสผู้แนะนำ', contents: {
-          type: 'bubble',
-          body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
-            { type: 'text', text: 'คำขอถอนโบนัสผู้แนะนำ', weight: 'bold', color: '#9D174D', wrap: true },
-            { type: 'text', text: 'ยอดโอน ฿' + Number(item.amount).toFixed(2), size: 'xl', weight: 'bold' },
-            { type: 'text', text: 'คำขอ #' + item.request_id + ' · ดูข้อมูลผู้รับในหน้าจัดการร้าน', wrap: true },
-          ] },
-          footer: { type: 'box', layout: 'vertical', contents: [{
-            type: 'button', style: 'primary', color: '#9D174D',
-            action: { type: 'uri', label: 'เปิดคิวถอนเงิน', uri: url.href },
-          }] },
-        },
-      }] }), signal: AbortSignal.timeout(5000),
-    });
-    if (!sent.ok && !(sent.status === 409 && sent.headers.has('x-line-accepted-request-id'))) return false;
-    await db.from('wallet_withdrawal_confirmations').update({ staff_notice_sent_at: new Date().toISOString() })
-      .eq('id', id).eq('shop_id', shop).eq('uid', uid);
-    return true;
-  }
-
   return async request => {
     if (request.headers.get('origin') && request.headers.get('origin') !== origin) return fail('ORIGIN_INVALID', 403);
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
@@ -254,11 +209,8 @@ export function createShopPaymentsHandler({ env, fetcher = fetch, createDb = cre
         if (typeof input.confirmation_id !== 'string' || !uuid.test(input.confirmation_id)) return fail('WITHDRAWAL_INVALID');
         const result = await db.rpc('confirm_wallet_withdrawal', { p_shop: shop, p_uid: uid, p_id: input.confirmation_id });
         if (result.error || result.data !== 'QUEUED') return fail(result.data || 'PAYMENTS_UNAVAILABLE', 409);
-        const [code, staffNotified] = await Promise.all([
-          sendWithdrawalReceipt(db, shop, uid, input.confirmation_id).catch(() => 'RECEIPT_PENDING'),
-          sendBonusStaffNotice(db, shop, uid, input.confirmation_id).catch(() => false),
-        ]);
-        return reply({ ok: true, code, staff_notified: staffNotified });
+        const code = await sendWithdrawalReceipt(db, shop, uid, input.confirmation_id).catch(() => 'RECEIPT_PENDING');
+        return reply({ ok: true, code });
       }
       const amount = input.amount;
       const walletKind = input.wallet_kind ?? 'cash';

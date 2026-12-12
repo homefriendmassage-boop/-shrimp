@@ -189,23 +189,39 @@ async function notifyWalletPlayer(db, fetcher, env, shopId, request) {
         if (!result.ok) console.error('wallet LINE notification rejected', result.status);
       } catch { console.error('wallet LINE notification unavailable'); }
     }
-    const group = shop.data?.admin_group_id || shop.data?.membership_notice_recipient_uid;
-    if (request.status === 'Pending' && /^[CUR][0-9a-f]{32}$/i.test(group || '') && group !== target.data &&
-        /^\d+-[a-zA-Z0-9]+$/.test(adminLiff)) {
-      const adminBubble = { ...bubble, footer: { type: 'box', layout: 'vertical', contents: [{
-        type: 'button', style: 'primary', action: {
-          type: 'uri', label: 'ตรวจสอบรายการ',
-          uri: 'https://liff.line.me/' + adminLiff + '?shop=' + encodeURIComponent(shopId) + '&tab=pending',
-        },
-      }] } };
-      const notice = await fetcher('https://api.line.me/v2/bot/message/push', {
-        method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: group, messages: [{ type: 'flex', altText: title, contents: adminBubble }] }),
-        signal: AbortSignal.timeout(3000),
-      });
-      if (!notice.ok) console.error('wallet admin LINE notification rejected', notice.status);
-    }
   } catch { console.error('wallet LINE notification unavailable'); }
+}
+
+async function deliverStaffWalletNotices(db, fetcher, env) {
+  const jobs = await db.rpc('claim_shop_staff_wallet_notices');
+  if (jobs.error) fail('STAFF_NOTICE_UNAVAILABLE', 503);
+  const outcomes = await Promise.allSettled((jobs.data || []).map(async job => {
+    const liffId = job.admin_liff || env('MEMBERSHIP_LIFF_ID_ADMIN') || '2012454809-41EMnP1K';
+    if (!/^\d+-[a-zA-Z0-9]+$/.test(liffId)) return;
+    const url = new URL('https://liff.line.me/' + liffId);
+    url.search = new URLSearchParams({ shop: job.shop_id, tab: 'pending' }).toString();
+    const title = job.kind === 'overdue' ? 'คำขอ' + job.request_type + 'ค้าง 30 นาทีขึ้นไป'
+      : job.request_type === 'ฝากเงิน' ? 'รายการฝากเงินรอตรวจ' : 'คำขอ' + job.request_type + 'ใหม่';
+    const message = { type:'flex', altText:title, contents:{ type:'bubble',
+      body:{ type:'box',layout:'vertical',spacing:'sm',contents:[
+        { type:'text',text:title,weight:'bold',wrap:true },
+        { type:'text',text:'คำขอ #' + job.request_id + ' · ' + (formatMemberCode(job.shop_id,job.member_id) || job.shop_id),wrap:true },
+      ] },
+      footer:{ type:'box',layout:'vertical',contents:[
+        { type:'button',style:'primary',action:{ type:'uri',label:'เปิดรายการรอดำเนินการ',uri:url.href } },
+      ] },
+    } };
+    const sent = await fetcher('https://api.line.me/v2/bot/message/push', {
+      method:'POST',
+      headers:{ Authorization:'Bearer ' + job.line_token,'Content-Type':'application/json','X-Line-Retry-Key':job.retry_key },
+      body:JSON.stringify({ to:job.recipient,messages:[message] }),signal:AbortSignal.timeout(5000),
+    });
+    if (!sent.ok && !(sent.status === 409 && sent.headers.has('x-line-accepted-request-id'))) throw new Error('LINE_PUSH_FAILED');
+    const saved = await db.from('shop_staff_wallet_notices').update({ sent_at:new Date().toISOString() })
+      .eq('request_id',job.request_id).eq('kind',job.kind).eq('retry_key',job.retry_key);
+    if (saved.error) throw new Error('STAFF_NOTICE_WRITE_FAILED');
+  }));
+  if (outcomes.some(result => result.status === 'rejected')) console.error('Some staff wallet notices remain queued');
 }
 
 export function dailyFinanceFlex(day, shopName, data, preparedBy) {
@@ -579,13 +595,14 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       try { input = JSON.parse(raw); } catch (_) { fail('INVALID_JSON'); }
       if (!input || typeof input !== 'object' || Array.isArray(input)) fail('INVALID_JSON');
       if (raw.length > 65536 && input.action !== 'platform_rich_menu') fail('REQUEST_TOO_LARGE', 413);
-      if (input.action === 'rich_menu_worker') {
+      if (['rich_menu_worker','staff_wallet_notice_worker'].includes(input.action)) {
         const secret = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
         if (!/^[a-f0-9]{64}$/.test(secret)) fail('ADMIN_REQUIRED', 403);
         const db = database();
         const authorized = await db.rpc('authorize_shop_rich_menu_worker', { p_secret: secret });
         if (authorized.error || authorized.data !== true) fail('ADMIN_REQUIRED', 403);
-        await syncShopRichMenus(db, fetcher, env);
+        if (input.action === 'staff_wallet_notice_worker') await deliverStaffWalletNotices(db, fetcher, env);
+        else await syncShopRichMenus(db, fetcher, env);
         return reply({ ok: true });
       }
       const shopId = typeof input.shop_id === 'string' ? input.shop_id.trim() : '';
@@ -737,7 +754,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           invitations = issued.data ?? [];
         }
         if (canInvite) {
-          const managed = await db.from('shops').select('shop_id,shop_name,status,line_oa_token,line_oa_bot_uid,live_enabled,line_notifications_enabled,membership_notice_recipient_uid,admin_group_id').order('shop_id');
+          const managed = await db.from('shops').select('shop_id,shop_name,status,line_oa_token,line_oa_bot_uid,live_enabled,line_notifications_enabled,membership_notice_recipient_uid,admin_group_id,wallet_notice_open,wallet_notice_close').order('shop_id');
           const [liveSettings, branchRequests] = await Promise.all([
             db.from('shop_live_links').select('shop_id,live_url'),
             db.from('platform_branch_requests').select('source_shop_id').is('invite_id', null),
@@ -808,6 +825,21 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         }
         const values = { membership_notice_recipient_uid: recipient || null };
         if (group !== null) values.admin_group_id = group || null;
+        if (input.wallet_notice_open !== undefined || input.wallet_notice_close !== undefined) {
+          const { wallet_notice_open: open, wallet_notice_close: close } = input;
+          const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+          if (open === '' && close === '') {
+            values.wallet_notice_open = values.wallet_notice_close = null;
+          } else {
+            if (typeof open !== 'string' || typeof close !== 'string' || !clock.test(open) || !clock.test(close)) {
+              fail('WALLET_NOTICE_HOURS_INVALID');
+            }
+            const minutes = time => Number(time.slice(0,2))*60+Number(time.slice(3));
+            if ((minutes(close)-minutes(open)+1440)%1440 < 30) fail('WALLET_NOTICE_HOURS_INVALID');
+            values.wallet_notice_open = open;
+            values.wallet_notice_close = close;
+          }
+        }
         const saved = await db.from('shops').update(values).eq('shop_id', target).select('shop_id').maybeSingle();
         if (saved.error || !saved.data) fail('SHOP_PORTAL_UNAVAILABLE', 500);
         return reply({ ok: true });

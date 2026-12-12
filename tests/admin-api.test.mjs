@@ -908,3 +908,50 @@ test('a linked central LINE identity enters only its own shop as the original st
   status = 'Inactive';
   assert.equal((await handler(request({ shop_id: 'SHOP_005' }))).status, 403);
 });
+
+test('wallet notice worker uses its own authorization and sends only queue details', async () => {
+  const secret = 'a'.repeat(64);
+  const retryKey = '00000000-0000-0000-0000-000000000092';
+  const recipient = 'C' + 'b'.repeat(32);
+  const pushes = [];
+  const recorded = [];
+  const calls = [];
+  const handler = makeHandler({
+    env: key => ({ SUPABASE_URL: 'https://example.com', SUPABASE_SERVICE_ROLE_KEY: 'server-only' })[key],
+    createDb: () => ({
+      async rpc(name, args) {
+        calls.push(name);
+        if (name === 'authorize_shop_rich_menu_worker') return { data: args.p_secret === secret };
+        assert.equal(name, 'claim_shop_staff_wallet_notices');
+        return { data: [{
+          request_id: 17, kind: 'staff', request_type: 'ถอนเงิน', shop_id: 'SHOP_005',
+          member_id: 'M0018', recipient, line_token: 'shop-only-token', retry_key: retryKey,
+        }] };
+      },
+      from(table) {
+        assert.equal(table, 'shop_staff_wallet_notices');
+        const chain = {
+          update(values) { assert.ok(values.sent_at); return chain; },
+          eq(column, value) { recorded.push([column, value]); return chain; },
+        };
+        return chain;
+      },
+    }),
+    fetcher: async (url, options) => {
+      assert.equal(url, 'https://api.line.me/v2/bot/message/push');
+      assert.equal(options.headers['X-Line-Retry-Key'], retryKey);
+      pushes.push(JSON.parse(options.body));
+      return new Response(null, { status: 409, headers: { 'x-line-accepted-request-id': 'accepted' } });
+    },
+  });
+  const payload = { action: 'staff_wallet_notice_worker' };
+  assert.equal((await handler(request(payload, { authorization: 'Bearer ' + 'c'.repeat(64) }))).status, 403);
+  assert.deepEqual(calls, ['authorize_shop_rich_menu_worker']);
+  assert.equal((await handler(request(payload, { authorization: 'Bearer ' + secret }))).status, 200);
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].to, recipient);
+  const card = pushes[0].messages[0].contents;
+  assert.deepEqual(card.body.contents.map(item => item.text), ['คำขอถอนเงินใหม่', 'คำขอ #17 · SHOP005-M0018']);
+  assert.match(card.footer.contents[0].action.uri, /shop=SHOP_005&tab=pending$/);
+  assert.deepEqual(recorded, [['request_id', 17], ['kind', 'staff'], ['retry_key', retryKey]]);
+});

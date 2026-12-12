@@ -210,7 +210,7 @@ Deno.serve(async (req) => {
     if (credit.data === "REVIEW_QUEUED") return reply(credit.data, 200);
     if (credit.data === "CREDITED") {
       try {
-        const settings = await db.from("shop_oa_runtime").select("line_oa_token,admin_group_id,line_notifications_enabled")
+        const settings = await db.from("shop_oa_runtime").select("line_oa_token,line_notifications_enabled")
           .eq("shop_id", shop).maybeSingle();
         const token = settings.data?.line_oa_token;
         if (token && settings.data?.line_notifications_enabled !== false) {
@@ -223,23 +223,20 @@ Deno.serve(async (req) => {
               { type: "text", text: "ยอดที่เติม ฿" + Number(amount).toLocaleString("th-TH", { maximumFractionDigits: 2 }), size: "xl", weight: "bold", color: "#047857", wrap: true },
             ] },
           } };
-          const recipients = [uid];
-          const admin = settings.data?.admin_group_id;
-          if (/^[CUR][0-9a-f]{32}$/i.test(admin ?? "") && admin !== uid) recipients.push(admin);
-          await Promise.allSettled(recipients.map(async to => {
-            const flex = to === uid ? {
-              ...message, contents: { ...message.contents, footer: { type: "box", layout: "vertical", contents: [{
-                type: "button", style: "primary", action: {
-                  type: "uri", label: "เข้าหน้าใช้งาน", uri: shopPlayerUrl(env, shop, await readShopPlayerOverride(db, shop)),
-                },
-              }] } },
-            } : message;
-            const sent = await fetch("https://api.line.me/v2/bot/message/push", {
-              method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-              body: JSON.stringify({ to, messages: [flex] }), signal: AbortSignal.timeout(3000),
-            });
-            if (!sent.ok) console.error("wallet automatic credit LINE notification rejected", sent.status);
-          }));
+          const recipient = await db.rpc("resolve_shop_oa_recipient", { p_shop: shop, p_member: uid });
+          if (recipient.error || !recipient.data) return reply("CREDITED", 200);
+          const flex = {
+            ...message, contents: { ...message.contents, footer: { type: "box", layout: "vertical", contents: [{
+              type: "button", style: "primary", action: {
+                type: "uri", label: "เข้าหน้าใช้งาน", uri: shopPlayerUrl(env, shop, await readShopPlayerOverride(db, shop)),
+              },
+            }] } },
+          };
+          const sent = await fetch("https://api.line.me/v2/bot/message/push", {
+            method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+            body: JSON.stringify({ to: recipient.data, messages: [flex] }), signal: AbortSignal.timeout(3000),
+          });
+          if (!sent.ok) console.error("wallet automatic credit LINE notification rejected", sent.status);
         }
       } catch { console.error("wallet automatic credit LINE notification unavailable"); }
       return reply("CREDITED", 200);
