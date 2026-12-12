@@ -898,7 +898,7 @@
       } catch { /* A shop name lookup must not delay sign-in. */ }
     }
 
-    const adminLoginParams = ['shop', 'tab', 'shop_invite', 'staff_invite', 'shop_portal', 'saas'];
+    const adminLoginParams = ['shop', 'tab', 'shop_invite', 'staff_invite', 'shop_portal', 'saas_shop', 'saas'];
 
     function adminLoginTarget(params) {
       const target = new URL(location.pathname, location.origin);
@@ -974,7 +974,11 @@
             return;
           }
           if (new URLSearchParams(location.search).get('shop_portal') === '1' || urlParams.get('shop_portal') === '1') {
-            location.replace('shop-create.html?shop=' + encodeURIComponent(currentShopId));
+            const target = new URL('shop-create.html', location.href);
+            for (const key of ['shop', 'saas_shop']) {
+              if (urlParams.has(key)) target.searchParams.set(key, urlParams.get(key));
+            }
+            location.replace(target.href);
             return;
           }
           const accessError = await checkAdminAccess();
