@@ -1215,6 +1215,9 @@
       try{
         const data=await generalMembershipCall({action:'queue'});
         panel.classList.remove('hidden');
+        if(currentUserRole==='Cashier'){
+          document.getElementById('tableWorkspace').before(panel);
+        }
         // reviewer-only account sees membership section, never legacy Admin control tabs
         if(document.getElementById('adminTabs').style.display!=='flex'){
           document.getElementById('pendingContentView').before(panel);
@@ -1235,7 +1238,7 @@
           when.textContent=new Date(item.requested_at).toLocaleString('th-TH');
           const buttons=document.createElement('div');
           buttons.style.cssText='display:flex;gap:8px;margin-top:10px';
-          for(const decision of ['Approved','Rejected']){
+          for(const decision of data.can_reject === false ? ['Approved'] : ['Approved','Rejected']){
             const btn=document.createElement('button');
             btn.type='button';
             btn.className='btn '+(decision==='Approved'?'btn-green':'btn-red');

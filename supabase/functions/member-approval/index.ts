@@ -205,7 +205,8 @@ Deno.serve(async req => {
       const readStaff = () => db.from('users').select('role,status').eq('uid', uid).eq('shop_id', shopId).maybeSingle();
       let staff = await readStaff();
       if (staff.error) return error('DATABASE_ERROR', 500);
-      if (staff.data?.status !== 'Active' || !['Admin','Superadmin'].includes(staff.data.role)) {
+      const canReview = () => staff.data?.status === 'Active' && ['Admin', 'Superadmin', 'Cashier'].includes(staff.data.role);
+      if (!canReview()) {
         const linked = await db.rpc('resolve_shop_staff_line', { p_shop: shopId, p_admin_uid: uid });
         if (linked.error) return error('DATABASE_ERROR', 500);
         if (linked.data && linked.data !== uid) {
@@ -217,7 +218,8 @@ Deno.serve(async req => {
       const legacyAdmin = staff.data?.status === 'Active' && ['Admin', 'Superadmin'].includes(staff.data.role);
       const grant = await db.from('membership_admins').select('line_uid').eq('shop_id', shopId).eq('line_uid', identity.uid).maybeSingle();
       if (grant.error) return error('ADMIN_GRANTS_UNAVAILABLE', 503);
-      if (!legacyAdmin && !grant.data) return error('ADMIN_REQUIRED', 403);
+      if (!canReview() && !grant.data) return error('ADMIN_REQUIRED', 403);
+      const canReject = legacyAdmin || Boolean(grant.data);
       if (action === 'queue') {
         const result = await db.from('membership_applications').select('id,member_id,display_name,state,requested_at,decided_at,reason,profile_pic,line_uid')
           .eq('shop_id', shopId).order('requested_at', { ascending: false }).limit(100);
@@ -230,13 +232,14 @@ Deno.serve(async req => {
           item.profile_pic = image;
           await db.from('membership_applications').update({ profile_pic: image }).eq('shop_id', shopId).eq('id', item.id);
         }));
-        return reply({ ok: true, entries: entries.map(({ line_uid, ...item }) => item) });
+        return reply({ ok: true, can_reject: canReject, entries: entries.map(({ line_uid, ...item }) => item) });
       }
       const id = typeof input.id === 'string' ? input.id : '';
       const decision = input.decision;
       if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) || !['Approved', 'Rejected'].includes(decision)) {
         return error('INVALID_DECISION');
       }
+      if (decision === 'Rejected' && !canReject) return error('ADMIN_REQUIRED', 403);
       const result = await db.from('membership_applications').update({
         state: decision, decided_by: uid, decided_at: new Date().toISOString()
       }).eq('id', id).eq('shop_id', shopId).eq('state', 'Pending')
