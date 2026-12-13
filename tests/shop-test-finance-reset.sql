@@ -52,3 +52,27 @@ begin
   exception when unique_violation then null;
   end;
 end $$;
+
+\ir ../supabase/migrations/20261213140000_reset_pending_test_finance.sql
+insert into public.rounds values ('SHOP_005','Open'), ('SHOP_006','Open');
+insert into public.bets values ('SHOP_005','Active'), ('SHOP_006','Active');
+insert into public.topup_requests values ('SHOP_005',3,'Pending',null);
+do $$
+begin
+  if public.reset_shop_test_finance('SHOP_005',null,true)->'pending'
+    is distinct from '{"rounds":1,"bills":1,"wallet":1}'::jsonb then
+    raise exception 'Preview counts incorrect';
+  end if;
+  if public.reset_shop_test_finance('SHOP_005','SHOP_006',false)->>'code' <> 'RESET_CONFIRMATION_INVALID' then
+    raise exception 'Incorrect confirmation allowed';
+  end if;
+  if public.reset_shop_test_finance('SHOP_005','SHOP_005',false)->>'code' <> 'RESET' then
+    raise exception 'Reset with pending items failed';
+  end if;
+  if exists(select from public.rounds where shop_id='SHOP_005')
+    or exists(select from public.bets where shop_id='SHOP_005')
+    or exists(select from public.topup_requests where shop_id='SHOP_005')
+    or not exists(select from public.bets where shop_id='SHOP_006') then
+    raise exception 'Pending reset scope incorrect';
+  end if;
+end $$;
