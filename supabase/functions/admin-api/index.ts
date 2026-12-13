@@ -1631,7 +1631,10 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         const offset = input.offset ?? 0;
         if ((member !== null && (typeof member !== 'string' || !/^M[0-9]{4,19}$/.test(member))) ||
             !Number.isInteger(offset) || offset < 0 || (member !== null && offset !== 0)) fail('WALLET_AUDIT_INVALID');
-        const audit = await db.rpc('read_shop_wallet_audit', { p_shop: shopId, p_member: member, p_offset: offset });
+        if (input.balance_kind != null && input.balance_kind !== 'bonus') fail('WALLET_AUDIT_INVALID');
+        const audit = input.balance_kind === 'bonus'
+          ? await db.rpc('read_shop_balance_report', { p_shop: shopId, p_kind: 'bonus', p_member: member, p_offset: offset, p_summary: false })
+          : await db.rpc('read_shop_wallet_audit', { p_shop: shopId, p_member: member, p_offset: offset });
         if (audit.error || !audit.data) fail('WALLET_AUDIT_UNAVAILABLE', 503);
         return reply({ ok: true, audit: audit.data });
       }
@@ -1665,35 +1668,62 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         }
         if (typeof input.delivery_id !== 'string' || !shopInviteIdPattern.test(input.delivery_id)) fail('TABLE_REPORT_UNAVAILABLE', 400);
         const member = input.member_id ?? null;
-        if (member !== null) {
-          if (!['Admin','Superadmin'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
-          if (typeof member !== 'string' || !/^M[0-9]{4,19}$/.test(member)) fail('WALLET_AUDIT_INVALID');
-        }
-        const audit = await db.rpc('read_shop_wallet_audit', { p_shop: shopId, p_member: member });
+        const kind = input.balance_kind ?? null;
+        if (kind !== null && !['wallet','bonus'].includes(kind)) fail('WALLET_AUDIT_INVALID');
+        if (member !== null && (typeof member !== 'string' || !/^M[0-9]{4,19}$/.test(member))) fail('WALLET_AUDIT_INVALID');
+        if ((member !== null || kind !== null) && !['Admin','Superadmin'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
+        const summary = kind !== null && member === null;
+        const audit = summary || kind === 'bonus'
+          ? await db.rpc('read_shop_balance_report', { p_shop: shopId, p_kind: kind, p_member: member, p_offset: 0, p_summary: summary })
+          : await db.rpc('read_shop_wallet_audit', { p_shop: shopId, p_member: member });
         if (audit.error || !audit.data) fail('WALLET_AUDIT_UNAVAILABLE', 503);
-        let report;
-        if (member !== null) {
+        const money = value => '฿' + Number(value).toLocaleString('th-TH', { maximumFractionDigits: 2 });
+        const time = value => new Date(value).toLocaleString('th-TH', {
+          timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'short',
+        });
+        const bubble = (heading, lines) => ({
+          type: 'bubble', body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
+            { type: 'text', text: heading, weight: 'bold', wrap: true },
+            ...lines.map(text => ({ type: 'text', text, size: 'sm', wrap: true })),
+          ] },
+        });
+        const label = kind === 'bonus' ? 'โบนัส Promoter' : 'Wallet';
+        const reports = [];
+        if (summary) {
+          const { accounts, total, count, as_of } = audit.data;
+          const bubbles = [];
+          const pages = Math.max(1, Math.ceil(accounts.length / 20));
+          for (let page = 0; page < pages; page++) {
+            const rows = accounts.slice(page * 20, (page + 1) * 20)
+              .map(row => formatMemberCode(shopId, row.member_id) + ' · ' + money(row.balance));
+            bubbles.push(bubble('ยอดคงเหลือ ' + label, [
+              settings.shop_name || shopId, 'ณ ' + time(as_of),
+              'ยอดรวม ' + money(total) + ' · ' + count + ' บัญชี',
+              ...(pages > 1 ? ['หน้า ' + (page + 1) + '/' + pages] : []),
+              ...(rows.length ? rows : ['ไม่มีบัญชีที่มียอดคงเหลือ']),
+            ]));
+          }
+          for (let i = 0; i < bubbles.length; i += 10) {
+            const contents = bubbles.slice(i, i + 10);
+            reports.push({ type: 'flex', altText: 'ยอดคงเหลือ ' + label,
+              contents: contents.length === 1 ? contents[0] : { type: 'carousel', contents } });
+          }
+        } else if (member !== null) {
           const account = audit.data.accounts?.[0];
           if (!account) fail('WALLET_AUDIT_MEMBER_NOT_FOUND', 404);
-          const label = formatMemberCode(shopId, account.member_id);
-          const money = value => '฿' + Number(value).toLocaleString('th-TH', { maximumFractionDigits: 2 });
-          const time = value => new Date(value).toLocaleString('th-TH', {
-            timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'short',
-          });
-          const movements = account.movements.map(row =>
-            time(row.created_at) + ' · ' + (row.type === 'deposit' ? 'เพิ่ม ' : 'ลด ') + money(row.amount));
-          const slips = account.slips.map(row => time(row.credited_at) + ' · ' + money(row.amount));
-          const lines = [settings.shop_name || shopId, label + ' · ' + account.role + ' / ' + account.status,
-            'เครดิตคงเหลือ ' + money(account.balance) + ' ณ ' + time(audit.data.as_of),
-            'เพิ่ม–ลดเครดิตล่าสุด', ...(movements.length ? movements : ['ไม่พบรายการ']),
-            'สลิปเติมอัตโนมัติล่าสุด (รายการอ้างอิง อาจซ้ำกับรายการเพิ่มเครดิต)',
-            ...(slips.length ? slips : ['ไม่พบรายการ'])];
-          report = { type: 'flex', altText: 'รายละเอียด Wallet ' + label, contents: {
-            type: 'bubble', body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
-              { type: 'text', text: 'รายละเอียด Wallet รายบัญชี', weight: 'bold', wrap: true },
-              ...lines.map(text => ({ type: 'text', text, size: 'sm', wrap: true })),
-            ] },
-          } };
+          const code = formatMemberCode(shopId, account.member_id);
+          const movements = account.movements.map(row => time(row.created_at) + ' · ' +
+            (kind === 'bonus' ? row.type + ' ' : row.type === 'deposit' ? 'เพิ่ม ' : 'ลด ') + money(row.amount));
+          const lines = [settings.shop_name || shopId, code + ' · ' + account.role + ' / ' + account.status,
+            'ยอดคงเหลือ ' + money(account.balance) + ' ณ ' + time(audit.data.as_of),
+            kind === 'bonus' ? 'ประวัติโบนัสล่าสุด' : 'เพิ่ม–ลดเครดิตล่าสุด',
+            ...(movements.length ? movements : ['ไม่พบรายการ'])];
+          if (kind !== 'bonus') {
+            const slips = account.slips.map(row => time(row.credited_at) + ' · ' + money(row.amount));
+            lines.push('สลิปเติมอัตโนมัติล่าสุด (รายการอ้างอิง อาจซ้ำกับรายการเพิ่มเครดิต)', ...(slips.length ? slips : ['ไม่พบรายการ']));
+          }
+          reports.push({ type: 'flex', altText: 'รายละเอียด ' + label + ' ' + code,
+            contents: bubble('รายละเอียด ' + label + ' รายบัญชี', lines) });
         } else {
           const reportArgs = { p_shop: shopId, p_day: input.day };
           const [result, coverage] = await Promise.all([
@@ -1701,18 +1731,22 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           ]);
           if (result.error || !result.data || coverage.error) fail('TABLE_REPORT_UNAVAILABLE', 500);
           const codes = audit.data.accounts.slice(0,15).map(row => formatMemberCode(shopId,row.member_id)).filter(Boolean);
-          report = dailyFinanceFlex(input.day, settings.shop_name || shopId, {
+          reports.push(dailyFinanceFlex(input.day, settings.shop_name || shopId, {
             ...result.data, coverage: coverage.data, customer_wallet_liability: audit.data.total,
             wallet_as_of: audit.data.as_of, wallet_count: audit.data.count, wallet_codes: codes,
-          }, staff.data.display_name);
+          }, staff.data.display_name));
         }
-        const sent = await fetcher('https://api.line.me/v2/bot/message/push', {
-          method: 'POST', headers: { Authorization: 'Bearer ' + settings.line_oa_token,
-            'Content-Type': 'application/json', 'X-Line-Retry-Key': input.delivery_id },
-          body: JSON.stringify({ to: recipient, messages: [report] }),
-          signal: AbortSignal.timeout(8000),
-        });
-        if (!sent.ok && !(sent.status === 409 && sent.headers.has('x-line-accepted-request-id'))) fail('TABLE_REPORT_LINE_FAILED', 502);
+        for (let i = 0; i < reports.length; i += 5) {
+          const retryKey = i === 0 ? input.delivery_id : input.delivery_id.slice(0, 24) +
+            ((BigInt('0x' + input.delivery_id.slice(24)) + BigInt(i)) & 0xffffffffffffn).toString(16).padStart(12, '0');
+          const sent = await fetcher('https://api.line.me/v2/bot/message/push', {
+            method: 'POST', headers: { Authorization: 'Bearer ' + settings.line_oa_token,
+              'Content-Type': 'application/json', 'X-Line-Retry-Key': retryKey },
+            body: JSON.stringify({ to: recipient, messages: reports.slice(i, i + 5) }),
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!sent.ok && !(sent.status === 409 && sent.headers.has('x-line-accepted-request-id'))) fail('TABLE_REPORT_LINE_FAILED', 502);
+        }
         return reply({ ok: true, recipient_type: 'partner_group' });
       }
       if (input.action === 'table_cash_bet') {

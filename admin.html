@@ -6,7 +6,7 @@
   <title>Admin Panel - บ่อตกกุ้ง</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="admin-api-client.js?v=wallet-notice-open"></script>
+  <script src="admin-api-client.js?v=balance-reports"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -701,6 +701,14 @@
              <p id="walletAuditStatus" role="status"></p>
              <div id="walletAuditAccounts"></div>
              <button class="btn btn-outline" id="walletAuditMore" type="button" hidden>ดูบัญชีถัดไป</button>
+             <button class="btn btn-outline" id="walletAuditSend" type="button" hidden>ส่งสรุป Wallet ทุกบัญชีให้กลุ่มหุ้นส่วน</button>
+           </section>
+           <button class="btn btn-outline hidden" id="bonusAuditOpen" type="button">ดูโบนัส Promoter คงเหลือ</button>
+           <section id="bonusAuditPanel" hidden aria-label="โบนัส Promoter คงเหลือ">
+             <p id="bonusAuditStatus" role="status"></p>
+             <div id="bonusAuditAccounts"></div>
+             <button class="btn btn-outline" id="bonusAuditMore" type="button" hidden>ดูบัญชีถัดไป</button>
+             <button class="btn btn-outline" id="bonusAuditSend" type="button" hidden>ส่งสรุปโบนัสทุกบัญชีให้กลุ่มหุ้นส่วน</button>
            </section>
            <button class="btn btn-outline" id="sendCashReport" onclick="sendReportToLine()"><i class="fa-solid fa-paper-plane"></i> ส่งรายงานให้กลุ่มหุ้นส่วน</button>
            <div style="display: flex; gap: 10px;">
@@ -1065,6 +1073,7 @@
       try {
         const access = await _supabase.access();
         partnerReportGroupName = access.partner_group_name;
+        document.getElementById('bonusAuditOpen').classList.toggle('hidden', !['Admin','Superadmin'].includes(access.staff?.role));
         document.getElementById('walletAuditOpen').classList.toggle('hidden', !['Admin','Superadmin'].includes(access.staff?.role));
         const user = access.staff;
         if (!user?.uid) throw new Error('LINE_AUTH_INVALID');
@@ -2195,97 +2204,113 @@
         }
     }
 
-    const walletAuditPanel = document.getElementById('walletAuditPanel');
-    const walletAuditStatus = document.getElementById('walletAuditStatus');
-    const walletAuditAccounts = document.getElementById('walletAuditAccounts');
-    const walletAuditMore = document.getElementById('walletAuditMore');
-    const walletAuditOpen = document.getElementById('walletAuditOpen');
     const auditMoney = amount => '฿' + Number(amount).toLocaleString('th-TH', { maximumFractionDigits: 2 });
     const auditDate = value => new Date(value).toLocaleString('th-TH', {
       timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'short',
     });
-    let walletAuditOffset = 0;
-
     function walletAuditParagraph(parent, text) {
       const p = document.createElement('p');
       p.textContent = text;
       parent.append(p);
     }
 
-    async function showWalletAuditAccounts(reset) {
-      walletAuditOpen.disabled = walletAuditMore.disabled = true;
-      walletAuditPanel.hidden = false;
-      if (reset) {
-        walletAuditOffset = 0;
-        walletAuditAccounts.replaceChildren();
-      }
-      walletAuditStatus.textContent = 'กำลังโหลดยอด Wallet…';
-      try {
-        const { audit } = await _supabase.walletBalanceAudit(null, walletAuditOffset);
-        walletAuditStatus.textContent = 'ยอดเครดิต ' + auditMoney(audit.total) + ' · ' + audit.count
-          + ' บัญชี · ณ ' + auditDate(audit.as_of);
-        for (const account of audit.accounts) {
-          const card = document.createElement('details');
-          const label = document.createElement('summary');
-          label.textContent = formatMemberCode(currentShopId, account.member_id) + ' · ' + auditMoney(account.balance)
-            + ' · ' + account.role + ' / ' + account.status;
-          const details = document.createElement('div');
-          card.append(label, details);
-          walletAuditAccounts.append(card);
-          card.addEventListener('toggle', async () => {
-            if (!card.open) return;
-            details.replaceChildren();
-            walletAuditParagraph(details, 'กำลังโหลดประวัติ…');
-            try {
-              const result = await _supabase.walletBalanceAudit(account.member_id);
-              const record = result.audit.accounts[0];
-              details.replaceChildren();
-              if (!record) {
-                walletAuditParagraph(details, 'บัญชีนี้ไม่มียอดคงเหลือแล้ว กรุณาโหลดยอดล่าสุด');
-                return;
-              }
-              walletAuditParagraph(details, 'ยอดล่าสุด ' + auditMoney(record.balance) + ' ณ ' + auditDate(result.audit.as_of));
-              walletAuditParagraph(details, 'เพิ่ม–ลดเครดิตล่าสุด');
-              for (const row of record.movements) {
-                walletAuditParagraph(details, auditDate(row.created_at) + ' · ' + (row.type === 'deposit' ? 'เพิ่ม ' : 'ลด ') + auditMoney(row.amount));
-              }
-              if (!record.movements.length) walletAuditParagraph(details, 'ไม่พบประวัติเพิ่ม–ลดเครดิต');
-              walletAuditParagraph(details, 'สลิปเติมอัตโนมัติล่าสุด (อ้างอิง อาจซ้ำกับรายการเพิ่มเครดิต)');
-              for (const row of record.slips) walletAuditParagraph(details, auditDate(row.credited_at) + ' · ' + auditMoney(row.amount));
-              if (!record.slips.length) walletAuditParagraph(details, 'ไม่พบสลิปเติมอัตโนมัติ');
-              const send = document.createElement('button');
-              send.className = 'btn btn-outline';
-              send.type = 'button';
-              send.textContent = 'ส่งรายละเอียดบัญชีนี้ให้กลุ่มหุ้นส่วน';
-              send.onclick = () => sendReportToLine(account.member_id, send);
-              details.append(send);
-            } catch {
-              details.replaceChildren();
-              walletAuditParagraph(details, 'โหลดประวัติไม่สำเร็จ ลองปิดและเปิดรายการใหม่');
-            }
-          });
+    function mountBalanceAudit(prefix, kind) {
+      const bonus = kind === 'bonus';
+      const title = bonus ? 'โบนัส Promoter คงเหลือ' : 'ยอด Wallet';
+      const panel = document.getElementById(prefix + 'Panel');
+      const status = document.getElementById(prefix + 'Status');
+      const accounts = document.getElementById(prefix + 'Accounts');
+      const more = document.getElementById(prefix + 'More');
+      const open = document.getElementById(prefix + 'Open');
+      const summary = document.getElementById(prefix + 'Send');
+      let offset = 0;
+
+      async function showWalletAuditAccounts(reset) {
+        open.disabled = more.disabled = true;
+        panel.hidden = false;
+        if (reset) {
+          offset = 0;
+          accounts.replaceChildren();
         }
-        walletAuditOffset += audit.accounts.length;
-        walletAuditMore.hidden = !audit.accounts.length || walletAuditOffset >= audit.count;
-      } catch {
-        walletAuditStatus.textContent = 'โหลดยอด Wallet ไม่สำเร็จ กรุณาลองใหม่';
-      } finally {
-        walletAuditOpen.disabled = walletAuditMore.disabled = false;
+        summary.hidden = true;
+        status.textContent = 'กำลังโหลด' + title + '…';
+        try {
+          const { audit } = await _supabase.walletBalanceAudit(null, offset, bonus ? kind : undefined);
+          status.textContent = title + ' ' + auditMoney(audit.total) + ' · ' + audit.count
+            + ' บัญชี · ณ ' + auditDate(audit.as_of);
+          for (const account of audit.accounts) {
+            const card = document.createElement('details');
+            const label = document.createElement('summary');
+            label.textContent = formatMemberCode(currentShopId, account.member_id) + ' · ' + auditMoney(account.balance)
+              + ' · ' + account.role + ' / ' + account.status;
+            const details = document.createElement('div');
+            card.append(label, details);
+            accounts.append(card);
+            card.addEventListener('toggle', async () => {
+              if (!card.open) return;
+              details.replaceChildren();
+              walletAuditParagraph(details, 'กำลังโหลดประวัติ…');
+              try {
+                const result = await _supabase.walletBalanceAudit(account.member_id, 0, bonus ? kind : undefined);
+                const record = result.audit.accounts[0];
+                details.replaceChildren();
+                if (!record) {
+                  walletAuditParagraph(details, 'บัญชีนี้ไม่มียอดคงเหลือแล้ว กรุณาโหลดยอดล่าสุด');
+                  return;
+                }
+                walletAuditParagraph(details, 'ยอดล่าสุด ' + auditMoney(record.balance) + ' ณ ' + auditDate(result.audit.as_of));
+                walletAuditParagraph(details, bonus ? 'ประวัติโบนัสล่าสุด' : 'เพิ่ม–ลดเครดิตล่าสุด');
+                for (const row of record.movements) {
+                  walletAuditParagraph(details, auditDate(row.created_at) + ' · ' + (bonus ? row.type + ' ' : row.type === 'deposit' ? 'เพิ่ม ' : 'ลด ') + auditMoney(row.amount));
+                }
+                if (!record.movements.length) walletAuditParagraph(details, 'ไม่พบประวัติ');
+                if (!bonus) {
+                  walletAuditParagraph(details, 'สลิปเติมอัตโนมัติล่าสุด (อ้างอิง อาจซ้ำกับรายการเพิ่มเครดิต)');
+                  for (const row of record.slips) walletAuditParagraph(details, auditDate(row.credited_at) + ' · ' + auditMoney(row.amount));
+                  if (!record.slips.length) walletAuditParagraph(details, 'ไม่พบสลิปเติมอัตโนมัติ');
+                }
+                const send = document.createElement('button');
+                send.className = 'btn btn-outline';
+                send.type = 'button';
+                send.textContent = 'ส่งรายละเอียดบัญชีนี้ให้กลุ่มหุ้นส่วน';
+                send.onclick = () => sendReportToLine(account.member_id, send, bonus ? kind : undefined);
+                details.append(send);
+              } catch {
+                details.replaceChildren();
+                walletAuditParagraph(details, 'โหลดประวัติไม่สำเร็จ ลองปิดและเปิดรายการใหม่');
+              }
+            });
+          }
+          summary.hidden = audit.count === 0;
+          offset += audit.accounts.length;
+          more.hidden = !audit.accounts.length || offset >= audit.count;
+        } catch {
+          status.textContent = 'โหลด' + title + 'ไม่สำเร็จ กรุณาลองใหม่';
+        } finally {
+          open.disabled = more.disabled = false;
+        }
       }
+      open.onclick = () => showWalletAuditAccounts(true);
+      more.onclick = () => showWalletAuditAccounts(false);
+
+      summary.onclick = () => sendReportToLine(null, summary, kind);
     }
-    walletAuditOpen.onclick = () => showWalletAuditAccounts(true);
-    walletAuditMore.onclick = () => showWalletAuditAccounts(false);
+
+    mountBalanceAudit('walletAudit', 'wallet');
+    mountBalanceAudit('bonusAudit', 'bonus');
 
     const cashReportDeliveries = new Map();
-    async function sendReportToLine(memberId, button = document.getElementById('sendCashReport')) {
+    async function sendReportToLine(memberId, button = document.getElementById('sendCashReport'), kind) {
       const day = document.getElementById('repDateSelector').value;
-      const title = memberId ? 'รายละเอียด Wallet ของ ' + formatMemberCode(currentShopId, memberId) : 'รายงานประจำวันที่บัญชี ' + day;
+      const label = kind === 'bonus' ? 'โบนัส Promoter' : 'Wallet';
+      const title = memberId ? 'รายละเอียด ' + label + ' ของ ' + formatMemberCode(currentShopId, memberId)
+        : kind ? 'สรุปยอดคงเหลือ ' + label + ' ทุกบัญชี' : 'รายงานประจำวันที่บัญชี ' + day;
       if (!day || button.disabled || !confirm('ส่ง' + title + ' ไปยัง ' + (partnerReportGroupName || 'กลุ่ม LINE หุ้นส่วน') + ' ใช่ไหม')) return;
-      const key = currentShopId + '/' + day + '/' + (memberId || 'daily');
+      const key = currentShopId + '/' + day + '/' + (kind || 'wallet') + '/' + (memberId || (kind ? 'summary' : 'daily'));
       if (!cashReportDeliveries.has(key)) cashReportDeliveries.set(key, crypto.randomUUID());
       button.disabled = true;
       try {
-        await _supabase.sendTableCashReport(day, cashReportDeliveries.get(key), memberId);
+        await _supabase.sendTableCashReport(day, cashReportDeliveries.get(key), memberId, kind);
         cashReportDeliveries.delete(key);
         alert('LINE รับคำขอส่งรายงานเข้ากลุ่มหุ้นส่วนแล้ว');
       } catch (error) {
