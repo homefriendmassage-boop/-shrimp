@@ -9,9 +9,10 @@ create table public.shops (
 create view public.shop_oa_runtime as select * from public.shops;
 create table public.topup_requests (
   id integer generated always as identity primary key,
-  shop_id text, status text, type text, member_id text, created_at timestamptz not null default now()
+  shop_id text, status text, type text, member_id text, amount numeric, display_name text, created_at timestamptz not null default now()
 );
 \ir ../supabase/migrations/20261213100000_shop_staff_wallet_notices.sql
+\ir ../supabase/migrations/20261213150000_wallet_notice_details.sql
 
 do $test$
 declare
@@ -27,12 +28,13 @@ begin
   insert into shops(shop_id,status,admin_group_id,membership_notice_recipient_uid,line_oa_token,line_notifications_enabled)
     values('SHOP_001','active',group_id,owner_id,'test token',true),
       ('SHOP_002','active',null,owner_id,'test token',true);
-  insert into topup_requests(shop_id,status,type,member_id,created_at)
-    values('SHOP_001','Pending','ถอนเงิน','M0001',now()-interval '35 minutes') returning id into wallet_id;
+  insert into topup_requests(shop_id,status,type,member_id,created_at,amount,display_name)
+    values('SHOP_001','Pending','ถอนเงิน','M0001',now()-interval '35 minutes',1250.50,'ต้น') returning id into wallet_id;
   insert into topup_requests(shop_id,status,type,member_id)
     values('SHOP_002','Pending','ฝากเงิน','M0002'),('SHOP_001','Approved','ฝากเงิน','M0003');
   assert (select count(*) from shop_staff_wallet_notices)=3;
   create temporary table notice_test as select * from public.claim_shop_staff_wallet_notices();
+  assert (select bool_and(amount=1250.50 and display_name='ต้น' and requested_at is not null) from notice_test where request_id=wallet_id);
   assert (select count(*) from notice_test)=3;
   assert (select recipient from notice_test where request_id=wallet_id and kind='staff')=group_id;
   assert (select recipient from notice_test where request_id=wallet_id and kind='overdue')=owner_id;

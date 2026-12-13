@@ -201,11 +201,23 @@ async function deliverStaffWalletNotices(db, fetcher, env) {
     const url = new URL('https://liff.line.me/' + liffId);
     url.search = new URLSearchParams({ shop: job.shop_id, tab: 'pending' }).toString();
     const title = job.kind === 'overdue' ? 'คำขอ' + job.request_type + 'ค้าง 30 นาทีขึ้นไป'
-      : job.request_type === 'ฝากเงิน' ? 'รายการฝากเงินรอตรวจ' : 'คำขอ' + job.request_type + 'ใหม่';
+      : 'รายการ' + job.request_type + 'รอตรวจ';
+    const displayName = typeof job.display_name === 'string' ? job.display_name.trim() : '';
+    const amount = job.amount == null ? NaN : Number(job.amount);
+    const submittedAt = Date.parse(job.requested_at);
+    const amountText = Number.isFinite(amount)
+      ? amount.toLocaleString('th-TH', { style:'currency', currency:'THB' }) : 'ไม่ระบุ';
+    const timeText = Number.isFinite(submittedAt)
+      ? new Date(submittedAt).toLocaleString('th-TH', {
+        dateStyle:'medium', timeStyle:'short', timeZone:'Asia/Bangkok',
+      }) + ' น. (เวลาไทย)' : 'ไม่ระบุ';
     const message = { type:'flex', altText:title, contents:{ type:'bubble',
       body:{ type:'box',layout:'vertical',spacing:'sm',contents:[
         { type:'text',text:title,weight:'bold',wrap:true },
         { type:'text',text:'คำขอ #' + job.request_id + ' · ' + (formatMemberCode(job.shop_id,job.member_id) || job.shop_id),wrap:true },
+        { type:'text',text:'ชื่อ LINE ' + (displayName || 'ไม่ระบุ'),wrap:true },
+        { type:'text',text:'ยอดเงิน ' + amountText,weight:'bold',wrap:true },
+        { type:'text',text:'ส่งคำขอ ' + timeText,wrap:true },
       ] },
       footer:{ type:'box',layout:'vertical',contents:[
         { type:'button',style:'primary',action:{ type:'uri',label:'เปิดรายการรอดำเนินการ',uri:url.href } },
