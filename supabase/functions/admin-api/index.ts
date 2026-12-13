@@ -621,8 +621,8 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true, board: result.data });
       }
       if (input.action === 'player_entry') return reply(await playerEntry(shopId));
-      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
-      if (!['platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
+      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
+      if (!['platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
       const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
       const teamInvite = input.action === 'promoter_team_invite';
       const staffLinkNative = input.action === 'staff_line_link' && ['preview','accept'].includes(input.operation);
@@ -923,6 +923,18 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         if (member.error) fail('RICH_MENU_UNAVAILABLE', 500);
         if (!member.data && !await canCreateShop()) fail('ADMIN_REQUIRED', 403);
         return reply({ ok: true, ...await manageShopRichMenu(db, fetcher, env, input, target) });
+      }
+      if (input.action === 'platform_reset_test_finance') {
+        if (!await canCreateShop()) fail('PLATFORM_ADMIN_REQUIRED', 403);
+        const { target_shop_id, confirmation } = input;
+        if (typeof target_shop_id !== 'string' || !/^SHOP_[0-9]{3,24}$/.test(target_shop_id)
+          || confirmation !== target_shop_id) fail('RESET_CONFIRMATION_INVALID');
+        const result = await db.rpc('reset_shop_test_finance', {
+          p_shop: target_shop_id, p_confirmation: confirmation,
+        });
+        if (result.error) fail('RESET_FAILED', 500);
+        if (result.data !== 'RESET') fail(result.data || 'RESET_FAILED', 409);
+        return reply({ ok: true });
       }
       if (input.action === 'platform_extend_shop_plan') {
         if (!await canCreateShop()) fail('PLATFORM_ADMIN_REQUIRED', 403);

@@ -575,6 +575,52 @@
       }
     });
 
+    function mountTestFinanceReset(row, shop) {
+      const section = document.createElement('details');
+      const heading = document.createElement('summary');
+      heading.textContent = 'รีเซ็ตยอดการเงินทดสอบ';
+      const form = document.createElement('form');
+      const instructions = document.createElement('label');
+      instructions.textContent = 'ยอดและประวัติการเงินของร้านนี้จะถูกลบถาวร พิมพ์ ' + shop.shop_id + ' เพื่อยืนยัน';
+      const confirmation = document.createElement('input');
+      confirmation.required = true;
+      confirmation.autocomplete = 'off';
+      instructions.append(confirmation);
+      const submit = document.createElement('button');
+      submit.type = 'submit';
+      submit.textContent = 'รีเซ็ตยอดและรายงานเป็น 0';
+      const feedback = document.createElement('p');
+      feedback.setAttribute('role', 'status');
+      form.append(instructions, submit, feedback);
+      section.append(heading, form);
+      row.append(section);
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (submit.disabled) return;
+        if (confirmation.value.trim() !== shop.shop_id) {
+          feedback.textContent = 'รหัสร้านไม่ตรง กรุณาพิมพ์ ' + shop.shop_id;
+          return;
+        }
+        if (!confirm('ยืนยันล้างประวัติการเงินถาวรของ ' + shop.shop_name + ' (' + shop.shop_id + ') ใช่ไหม?')) return;
+        submit.disabled = true;
+        try {
+          await request('platform_reset_test_finance', { target_shop_id: shop.shop_id, confirmation: confirmation.value.trim() });
+          confirmation.value = '';
+          feedback.textContent = 'รีเซ็ตยอดและรายงานแล้ว ตรวจยอดก่อนเปิดบริการอีกครั้งได้';
+        } catch (error) {
+          const messages = {
+            RESET_CLOSE_SHOP_FIRST: 'ปิดบริการร้านก่อนรีเซ็ต',
+            RESET_ROUND_PENDING: 'ยังมีรอบหรือบิลที่ไม่จบ กรุณาจัดการก่อนรีเซ็ต',
+            RESET_WALLET_PENDING: 'ยังมีฝาก–ถอนรอดำเนินการ กรุณาจัดการก่อนรีเซ็ต',
+            RESET_BUSY: 'ระบบกำลังบันทึกรายการ กรุณาลองอีกครั้ง',
+          };
+          feedback.textContent = messages[error.message] || 'รีเซ็ตไม่สำเร็จ กรุณาตรวจสอบก่อนลองใหม่';
+        } finally {
+          submit.disabled = false;
+        }
+      });
+    }
+
     function mountPlanExtension(row, shop) {
       const form = document.createElement('form');
       const days = document.createElement('input');
@@ -771,6 +817,7 @@
             shop.line_notifications_enabled ? 'ปิดการแจ้งเตือน LINE' : 'เปิดการแจ้งเตือน LINE');
           addControl(row, shop, 'live_enabled', !shop.live_enabled, shop.live_enabled ? 'ปิดเมนู LIVE สด' : 'เปิดเมนู LIVE สด');
           addLiveLink(row, shop);
+          if (!active) mountTestFinanceReset(row, shop);
         }
         byId('title').textContent = 'รายละเอียดการเปิด–ปิดระบบ';
         byId('platform-panel').hidden = false;
