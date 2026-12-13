@@ -600,7 +600,23 @@
       submit.textContent = 'รีเซ็ตยอดและรายงานเป็น 0';
       const feedback = document.createElement('p');
       feedback.setAttribute('role', 'status');
-      form.append(instructions, submit, feedback);
+      const preview = document.createElement('button');
+      preview.type = 'button';
+      preview.className = 'secondary';
+      preview.textContent = 'ตรวจรายการค้าง';
+      preview.onclick = async () => {
+        preview.disabled = true;
+        try {
+          const { pending } = await request('platform_reset_test_finance', { target_shop_id: shop.shop_id, preview: true });
+          feedback.textContent = 'รอบไม่จบ ' + pending.rounds + ' · บิลค้าง ' + pending.bills +
+            ' · ฝาก–ถอนรอดำเนินการ ' + pending.wallet;
+        } catch {
+          feedback.textContent = 'ตรวจรายการค้างไม่สำเร็จ กรุณาเปิดหน้าใหม่แล้วลองอีกครั้ง';
+        } finally {
+          preview.disabled = false;
+        }
+      };
+      form.append(preview, instructions, submit, feedback);
       section.append(form);
       form.addEventListener('submit', async event => {
         event.preventDefault();
@@ -609,7 +625,7 @@
           feedback.textContent = 'รหัสร้านไม่ตรง กรุณาพิมพ์ ' + shop.shop_id;
           return;
         }
-        if (!confirm('ยืนยันล้างประวัติการเงินถาวรของ ' + shop.shop_name + ' (' + shop.shop_id + ') ใช่ไหม?')) return;
+        if (!confirm('ยืนยันว่าข้อมูลทั้งหมดเป็นข้อมูลทดสอบและให้ล้างยอด ประวัติ และรายการค้างของ ' + shop.shop_name + ' (' + shop.shop_id + ') ใช่ไหม?')) return;
         submit.disabled = true;
         try {
           await request('platform_reset_test_finance', { target_shop_id: shop.shop_id, confirmation: confirmation.value.trim() });

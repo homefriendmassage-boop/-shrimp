@@ -927,14 +927,15 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       if (input.action === 'platform_reset_test_finance') {
         if (!await canCreateShop()) fail('PLATFORM_ADMIN_REQUIRED', 403);
         const { target_shop_id, confirmation } = input;
+        const preview = input.preview === true;
         if (typeof target_shop_id !== 'string' || !/^SHOP_[0-9]{3,24}$/.test(target_shop_id)
-          || confirmation !== target_shop_id) fail('RESET_CONFIRMATION_INVALID');
+          || (!preview && confirmation !== target_shop_id)) fail('RESET_CONFIRMATION_INVALID');
         const result = await db.rpc('reset_shop_test_finance', {
-          p_shop: target_shop_id, p_confirmation: confirmation,
+          p_shop: target_shop_id, p_confirmation: confirmation ?? null, p_preview: preview,
         });
         if (result.error) fail('RESET_FAILED', 500);
-        if (result.data !== 'RESET') fail(result.data || 'RESET_FAILED', 409);
-        return reply({ ok: true });
+        if (result.data?.code !== (preview ? 'READY' : 'RESET')) fail(result.data?.code || 'RESET_FAILED', 409);
+        return reply({ ok: true, pending: result.data.pending });
       }
       if (input.action === 'platform_extend_shop_plan') {
         if (!await canCreateShop()) fail('PLATFORM_ADMIN_REQUIRED', 403);
