@@ -325,7 +325,8 @@ test('cash deposits and withdrawals enter the selected shop queue', async () => 
       const query = {
         select: () => query, eq: () => query, order: () => query, limit: () => query,
         maybeSingle: async () => ({ data: rows[table] }),
-        insert: async row => { insertions.push(row); return { error: null }; },
+        insert: row => { insertions.push(row); return query; },
+        single: async () => ({ data: { id: 42 } }),
       };
       return query;
     },
@@ -988,6 +989,48 @@ test('wallet notice worker uses its own authorization and sends only queue detai
     'รายการถอนเงินรอตรวจ', 'คำขอ #17 · SHOP005-M0018', 'ชื่อ LINE ต้น', 'ยอดเงิน ฿1,250.50',
     'ส่งคำขอ 14 ธ.ค. 2569 01:30 น. (เวลาไทย)',
   ]);
-  assert.match(card.footer.contents[0].action.uri, /shop=SHOP_005&tab=pending$/);
+  assert.match(card.footer.contents[0].action.uri, /shop=SHOP_005&tab=pending&wallet_notice=17$/);
   assert.deepEqual(recorded, [['request_id', 17], ['kind', 'staff'], ['retry_key', retryKey]]);
+});
+
+test('opening a wallet notice posts the verified admin name with a stable retry key', async () => {
+  const actor = 'U' + 'a'.repeat(32);
+  const group = 'C' + 'b'.repeat(32);
+  let role = 'Cashier';
+  const pushes = [];
+  const handler = makeHandler({
+    env: key => ({ LINE_CHANNEL_ID_ADMIN: 'channel', SUPABASE_URL: 'https://example.com', SUPABASE_SERVICE_ROLE_KEY: 'server-only' })[key],
+    createDb: () => ({
+      from(table) {
+        const rows = {
+          users: { role, status: 'Active', display_name: 'ชื่อในร้าน' },
+          shops: { status: 'active' },
+          topup_requests: { id: 17, type: 'ถอนเงิน' },
+          shop_staff_wallet_notices: { retry_key: '00000000-0000-0000-0000-000000000092' },
+          shop_oa_runtime: { admin_group_id: group, line_oa_token: 'shop-token' },
+        };
+        const query = {
+          select: () => query, eq: () => query,
+          maybeSingle: async () => ({ data: rows[table] }),
+        };
+        return query;
+      },
+    }),
+    fetcher: async (url, options) => {
+      if (url !== 'https://api.line.me/v2/bot/message/push') {
+        return Response.json({ sub: actor, name: 'แอดมินเอ', aud: 'channel', exp: Date.now() / 1000 + 60 });
+      }
+      pushes.push({ ...JSON.parse(options.body), key: options.headers['X-Line-Retry-Key'] });
+      return new Response(null, { status: 200 });
+    },
+  });
+  const action = { action: 'wallet_notice_open', shop_id: 'SHOP_005', request_id: '17', display_name: 'ชื่อปลอม' };
+  assert.equal((await handler(request(action))).status, 403);
+  assert.equal(pushes.length, 0);
+  role = 'Admin';
+  assert.equal((await handler(request(action))).status, 200);
+  assert.equal((await handler(request(action))).status, 200);
+  assert.equal(pushes[0].to, group);
+  assert.equal(pushes[0].messages[0].text, 'แอดมินเอ เปิดตรวจคำขอ #17 · ถอนเงิน');
+  assert.equal(pushes[0].key, pushes[1].key);
 });

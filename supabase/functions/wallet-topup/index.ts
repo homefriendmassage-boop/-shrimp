@@ -215,7 +215,7 @@ Deno.serve(async (req) => {
         const token = settings.data?.line_oa_token;
         if (token && settings.data?.line_notifications_enabled !== false) {
           const title = "🎉 เติมเครดิตสำเร็จ";
-          const color = "#1D4ED8";
+          const color = "#047857";
           const time = new Date().toLocaleString("th-TH", {
             dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok",
           });
@@ -225,6 +225,7 @@ Deno.serve(async (req) => {
               { type: "text", text: title, weight: "bold", color, wrap: true },
               { type: "text", text: "สมาชิก " + formatMemberCode(shop, member.data.member_id), wrap: true },
               { type: "text", text: "ยอดที่เติม ฿" + Number(amount).toLocaleString("th-TH", { maximumFractionDigits: 2 }), size: "xl", weight: "bold", color, wrap: true },
+              { type: "text", text: "เลขอ้างอิงรายการ " + id, wrap: true },
               { type: "text", text: "วันที่และเวลา " + time + " น. (เวลาไทย)", wrap: true },
             ] },
           } };
