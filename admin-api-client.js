@@ -70,7 +70,8 @@ function createAdminApiClient(config, getShopId) {
     recordTableCash: (table, type, amount, id) => call({
       action: 'table_cash_payment', table_no: table, type, amount, entry_id: id,
     }),
-    sendTableCashReport: (day, id) => call({ action: 'table_send_cash_report', day, delivery_id: id }),
+    walletBalanceAudit: (memberId, offset = 0) => call({ action: 'wallet_balance_audit', member_id: memberId, offset }),
+    sendTableCashReport: (day, id, memberId) => call({ action: 'table_send_cash_report', day, delivery_id: id, member_id: memberId }),
     dailyReferralCommission: day => call({ action: 'daily_referral_commission', day }),
     tableCashReport: day => call({ action: 'table_cash_report', day }),
     approveWalletDeposit: requestId => call({ action: 'wallet_approve_deposit', request_id: String(requestId) }),
