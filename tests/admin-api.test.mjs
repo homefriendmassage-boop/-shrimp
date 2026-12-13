@@ -279,6 +279,23 @@ test('client sends LINE token and query, surfaces rejected requests without succ
   context.fetch = async () => new Response(JSON.stringify({ ok: false, code: 'ADMIN_REQUIRED' }), { status: 403 });
   await assert.rejects(async () => await client.from('tables').delete().eq('table_no', '5'), /ADMIN_REQUIRED/);
 });
+test('transient failures retry reads but never replay a write', async () => {
+  let calls = 0;
+  const context = vm.createContext({
+    AbortSignal, setTimeout: callback => callback(),
+    liff: { getIDToken: () => 'line-token' },
+    fetch: async () => ++calls === 1 ? new Response('<html>Temporary error</html>')
+      : new Response(JSON.stringify({ ok: true, data: ['recovered'] })),
+  });
+  vm.runInContext(fs.readFileSync(new URL('../admin-api-client.js', import.meta.url), 'utf8'), context);
+  const client = context.createAdminApiClient({ SUPABASE_URL: 'https://example.supabase.co' }, () => 'SHOP_005');
+  assert.deepEqual((await client.from('rounds').select()).data, ['recovered']);
+  assert.equal(calls, 2);
+  context.fetch = async () => { calls++; return new Response('<html>Temporary error</html>'); };
+  await assert.rejects(client.approveWalletDeposit(30), /ADMIN_API_RESPONSE_INVALID/);
+  assert.equal(calls, 3);
+});
+
 test('patched HTML retains original controls and uses the new access check', () => {
   const originalIds = JSON.parse(fs.readFileSync(new URL('./original-admin-ids.json', import.meta.url), 'utf8')); 
   const patched = fs.readFileSync(new URL('../admin.html', import.meta.url), 'utf8');
@@ -940,6 +957,7 @@ test('wallet notice worker uses its own authorization and sends only queue detai
         return { data: [{
           request_id: 17, kind: 'staff', request_type: 'ถอนเงิน', shop_id: 'SHOP_005',
           member_id: 'M0018', recipient, line_token: 'shop-only-token', retry_key: retryKey,
+          display_name: 'ต้น', amount: '1250.50', requested_at: '2026-12-13T18:30:00Z',
         }] };
       },
       from(table) {
@@ -965,7 +983,10 @@ test('wallet notice worker uses its own authorization and sends only queue detai
   assert.equal(pushes.length, 1);
   assert.equal(pushes[0].to, recipient);
   const card = pushes[0].messages[0].contents;
-  assert.deepEqual(card.body.contents.map(item => item.text), ['คำขอถอนเงินใหม่', 'คำขอ #17 · SHOP005-M0018']);
+  assert.deepEqual(card.body.contents.map(item => item.text), [
+    'รายการถอนเงินรอตรวจ', 'คำขอ #17 · SHOP005-M0018', 'ชื่อ LINE ต้น', 'ยอดเงิน ฿1,250.50',
+    'ส่งคำขอ 14 ธ.ค. 2569 01:30 น. (เวลาไทย)',
+  ]);
   assert.match(card.footer.contents[0].action.uri, /shop=SHOP_005&tab=pending$/);
   assert.deepEqual(recorded, [['request_id', 17], ['kind', 'staff'], ['retry_key', retryKey]]);
 });

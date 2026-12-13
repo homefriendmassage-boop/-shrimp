@@ -1,21 +1,38 @@
 // Admin-only transport. LINE ID tokens are verified by admin-api on every request.
 function createAdminApiClient(config, getShopId) {
-  async function call(payload, endpoint = 'admin-api') {
-    const token = liff.getIDToken();
-    if (!token) throw new Error('LINE_AUTH_INVALID');
+  const transientCodes = new Set(['ADMIN_API_UNAVAILABLE', 'ADMIN_API_TIMEOUT', 'ADMIN_API_RESPONSE_INVALID',
+    'ADMIN_API_HTTP_502', 'ADMIN_API_HTTP_503', 'ADMIN_API_HTTP_504']);
+
+  async function send(payload, endpoint, token, shopId) {
     let response;
     try {
       response = await fetch(config.SUPABASE_URL + '/functions/v1/' + endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', apikey: config.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ ...payload, shop_id: getShopId() }),
+        body: JSON.stringify({ ...payload, shop_id: shopId }),
         signal: AbortSignal.timeout(20000)
       });
-    } catch (_) { throw new Error('ADMIN_API_UNAVAILABLE'); }
+    } catch (error) {
+      throw new Error(error?.name === 'TimeoutError' ? 'ADMIN_API_TIMEOUT' : 'ADMIN_API_UNAVAILABLE');
+    }
     const result = await response.json().catch(() => null);
-    if (!response.ok || !result || !result.ok) throw new Error(result?.code || 'ADMIN_API_HTTP_' + response.status);
+    if (!response.ok) throw new Error(result?.code || 'ADMIN_API_HTTP_' + response.status);
+    if (result?.ok !== true) throw new Error(result?.code || 'ADMIN_API_RESPONSE_INVALID');
     return result;
   }
+  async function call(payload, endpoint = 'admin-api') {
+    const token = liff.getIDToken();
+    if (!token) throw new Error('LINE_AUTH_INVALID');
+    const shopId = getShopId();
+    try {
+      return await send(payload, endpoint, token, shopId);
+    } catch (error) {
+      if (payload.action !== 'query' || payload.operation !== 'select' || !transientCodes.has(error.message)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 350));
+      return send(payload, endpoint, token, shopId);
+    }
+  }
+
   function from(table) {
     const request = { action: 'query', table, operation: 'select', columns: '*', filters: [], orders: [] };
     let pending;
@@ -33,8 +50,12 @@ function createAdminApiClient(config, getShopId) {
       limit(count) { request.limit = count; return query; },
       single() { request.single = true; return query; },
       then(resolve, reject) {
-        pending ||= call(request).then(result => ({ data: result.data, error: null })).catch(error => {
-          if (typeof showAdminApiError === 'function') showAdminApiError(error.message);
+        const source = request.operation === 'select' ? 'query:' + table : '';
+        pending ||= call(request).then(result => {
+          if (source && typeof clearAdminApiReadError === 'function') clearAdminApiReadError(source);
+          return { data: result.data, error: null };
+        }).catch(error => {
+          if (typeof showAdminApiError === 'function') showAdminApiError(error.message, source);
           throw error;
         });
         return pending.then(resolve, reject);

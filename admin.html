@@ -6,7 +6,7 @@
   <title>Admin Panel - บ่อตกกุ้ง</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="admin-api-client.js?v=wallet-audit-1"></script>
+  <script src="admin-api-client.js?v=read-retry-1"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -1170,13 +1170,15 @@
       }
     }
 
-    function showAdminApiError(code) {
+    function showAdminApiError(code, source = '') {
       const messages = {
         SHOP_LIFF_REQUIRED: 'ร้านนี้ยังไม่ได้ตั้งค่า LINE Login ฝั่งร้าน',
         STAFF_LINK_UNAVAILABLE: 'เปิดการเชื่อมบัญชีไม่ได้ กรุณาลองใหม่',
         ADMIN_REQUIRED: 'บัญชี LINE นี้ยังไม่มีสิทธิ์ Admin หรือพนักงานที่ Active ในร้านนี้',
         LINE_AUTH_INVALID: 'ยืนยันบัญชี LINE ไม่สำเร็จ กรุณาปิดแล้วเปิดหน้านี้ใหม่',
-        ADMIN_API_UNAVAILABLE: 'ติดต่อ admin-api ไม่สำเร็จ กรุณาตรวจการ Deploy และการตั้งค่า JWT',
+        ADMIN_API_UNAVAILABLE: 'เชื่อมต่อระบบ Admin ไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตแล้วลองใหม่',
+        ADMIN_API_TIMEOUT: 'ระบบ Admin ตอบกลับช้า กรุณาตรวจสถานะรายการก่อนลองใหม่',
+        ADMIN_API_RESPONSE_INVALID: 'ระบบ Admin ส่งข้อมูลกลับมาไม่ครบ กรุณาตรวจ Logs ของ admin-api',
         ADMIN_API_HTTP_404: 'ยังไม่ได้ติดตั้ง Edge Function ชื่อ admin-api',
         ADMIN_API_HTTP_401: 'ตรวจการตั้งค่า Verify JWT ของ admin-api ให้เป็น OFF',
         SHOP_NOT_AVAILABLE: 'ไม่พบร้านที่เปิดใช้งานสำหรับรหัสร้านนี้',
@@ -1186,8 +1188,14 @@
         ADMIN_DATABASE_ERROR: 'อ่านหรือบันทึกข้อมูลไม่สำเร็จ กรุณาตรวจ Logs ของ admin-api'
       };
       const box = document.getElementById('adminApiError');
+      box.dataset.source = source;
       box.textContent = (messages[code] || 'ระบบ Admin ทำรายการไม่สำเร็จ') + ' [' + code + ']';
       box.classList.remove('hidden');
+    }
+
+    function clearAdminApiReadError(source) {
+      const box = document.getElementById('adminApiError');
+      if (box.dataset.source === source) box.classList.add('hidden');
     }
 
     // สิทธิ์อนุมัติสมาชิกทั่วไป (แยกจาก users.role ของระบบเดิม)
@@ -2395,7 +2403,6 @@
         mcReadyRoundId = null;
         document.getElementById('adminStatusBadge').textContent = 'โหลดไม่สำเร็จ';
         document.getElementById('adminRoundSubInfo').textContent = 'โหลดข้อมูลรอบไม่สำเร็จ ระบบจะลองใหม่';
-        showAdminApiError(e.message);
       }
     }
 
