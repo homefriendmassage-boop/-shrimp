@@ -279,6 +279,23 @@ test('client sends LINE token and query, surfaces rejected requests without succ
   context.fetch = async () => new Response(JSON.stringify({ ok: false, code: 'ADMIN_REQUIRED' }), { status: 403 });
   await assert.rejects(async () => await client.from('tables').delete().eq('table_no', '5'), /ADMIN_REQUIRED/);
 });
+test('transient failures retry reads but never replay a write', async () => {
+  let calls = 0;
+  const context = vm.createContext({
+    AbortSignal, setTimeout: callback => callback(),
+    liff: { getIDToken: () => 'line-token' },
+    fetch: async () => ++calls === 1 ? new Response('<html>Temporary error</html>')
+      : new Response(JSON.stringify({ ok: true, data: ['recovered'] })),
+  });
+  vm.runInContext(fs.readFileSync(new URL('../admin-api-client.js', import.meta.url), 'utf8'), context);
+  const client = context.createAdminApiClient({ SUPABASE_URL: 'https://example.supabase.co' }, () => 'SHOP_005');
+  assert.deepEqual((await client.from('rounds').select()).data, ['recovered']);
+  assert.equal(calls, 2);
+  context.fetch = async () => { calls++; return new Response('<html>Temporary error</html>'); };
+  await assert.rejects(client.approveWalletDeposit(30), /ADMIN_API_RESPONSE_INVALID/);
+  assert.equal(calls, 3);
+});
+
 test('patched HTML retains original controls and uses the new access check', () => {
   const originalIds = JSON.parse(fs.readFileSync(new URL('./original-admin-ids.json', import.meta.url), 'utf8')); 
   const patched = fs.readFileSync(new URL('../admin.html', import.meta.url), 'utf8');
