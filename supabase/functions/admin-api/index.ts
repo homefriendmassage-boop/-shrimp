@@ -272,10 +272,15 @@ export function dailyFinanceFlex(day, shopName, data, preparedBy) {
       row('ลดเครดิตสมาชิก', signedMoney(-Number(data.credit_out)), color.red),
       row('เพิ่ม / ลดเครดิตโต๊ะเดิม', money(data.table_credit_in) + ' / ' + money(data.table_credit_out)),
     ]),
-    section('ยอดคงเหลือใน Wallet', [
+    section('ยอดเครดิตคงเหลือ ณ เวลาส่งรายงาน', [
       row('เครดิตลูกค้าคงเหลือ (หนี้สินร้าน)', money(data.customer_wallet_liability), color.amber, true),
       row('โบนัสลูกค้าคงเหลือ (หนี้สินร้าน)', money(data.bonus_wallet_liability ?? 0), color.amber),
       text('ยอดปัจจุบัน ณ ' + snapshot + ' น.', { color: color.muted, size: 'xs' }),
+      ...(data.wallet_count == null ? [] : [
+        row('บัญชีที่มีเครดิต', count(data.wallet_count, 'บัญชี')),
+        ...(data.wallet_codes?.length ? [text('รหัสสมาชิก: ' + data.wallet_codes.join(', '), { size: 'xs' })] : []),
+        ...(data.wallet_count > (data.wallet_codes?.length ?? 0) ? [text('ดูรายชื่อที่เหลือในเมนูดูที่มายอด Wallet', { size: 'xs' })] : []),
+      ]),
     ]),
     section('สถิติยอดออนไลน์', [
       row('ยอดเล่นส่วนตัวที่ตัดผล', money(data.online_stake)),
@@ -616,7 +621,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true, board: result.data });
       }
       if (input.action === 'player_entry') return reply(await playerEntry(shopId));
-      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
+      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
       if (!['platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
       const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
       const teamInvite = input.action === 'promoter_team_invite';
@@ -1553,6 +1558,16 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true, staff: staff.data, can_create_shop: await canCreateShop(),
           ...(shop.data.partner_group_name ? { partner_group_name: shop.data.partner_group_name } : {}) });
       }
+      if (input.action === 'wallet_balance_audit') {
+        if (!['Admin','Superadmin'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
+        const member = input.member_id ?? null;
+        const offset = input.offset ?? 0;
+        if ((member !== null && (typeof member !== 'string' || !/^M[0-9]{4,19}$/.test(member))) ||
+            !Number.isInteger(offset) || offset < 0 || (member !== null && offset !== 0)) fail('WALLET_AUDIT_INVALID');
+        const audit = await db.rpc('read_shop_wallet_audit', { p_shop: shopId, p_member: member, p_offset: offset });
+        if (audit.error || !audit.data) fail('WALLET_AUDIT_UNAVAILABLE', 503);
+        return reply({ ok: true, audit: audit.data });
+      }
       if (['table_cash_report', 'table_send_cash_report', 'daily_referral_commission', 'daily_staff_round_report'].includes(input.action)) {
         if (staff.data.role === 'Operator') fail('ADMIN_REQUIRED', 403);
         if (typeof input.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input.day)) fail('TABLE_DATE_INVALID');
@@ -1581,13 +1596,49 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         if (!settings?.line_oa_token || settings.line_notifications_enabled === false || !/^C[0-9a-f]{32}$/i.test(recipient)) {
           fail('TABLE_REPORT_LINE_NOT_READY', 409);
         }
-        const reportArgs = { p_shop: shopId, p_day: input.day };
-        const [result, coverage] = await Promise.all([
-          db.rpc('daily_group_finance_report', reportArgs), db.rpc('daily_round_coverage_report', reportArgs),
-        ]);
-        if (result.error || !result.data || coverage.error) fail('TABLE_REPORT_UNAVAILABLE', 500);
-        const report = dailyFinanceFlex(input.day, settings.shop_name || shopId, { ...result.data, coverage: coverage.data }, staff.data.display_name);
         if (typeof input.delivery_id !== 'string' || !shopInviteIdPattern.test(input.delivery_id)) fail('TABLE_REPORT_UNAVAILABLE', 400);
+        const member = input.member_id ?? null;
+        if (member !== null) {
+          if (!['Admin','Superadmin'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
+          if (typeof member !== 'string' || !/^M[0-9]{4,19}$/.test(member)) fail('WALLET_AUDIT_INVALID');
+        }
+        const audit = await db.rpc('read_shop_wallet_audit', { p_shop: shopId, p_member: member });
+        if (audit.error || !audit.data) fail('WALLET_AUDIT_UNAVAILABLE', 503);
+        let report;
+        if (member !== null) {
+          const account = audit.data.accounts?.[0];
+          if (!account) fail('WALLET_AUDIT_MEMBER_NOT_FOUND', 404);
+          const label = formatMemberCode(shopId, account.member_id);
+          const money = value => '฿' + Number(value).toLocaleString('th-TH', { maximumFractionDigits: 2 });
+          const time = value => new Date(value).toLocaleString('th-TH', {
+            timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'short',
+          });
+          const movements = account.movements.map(row =>
+            time(row.created_at) + ' · ' + (row.type === 'deposit' ? 'เพิ่ม ' : 'ลด ') + money(row.amount));
+          const slips = account.slips.map(row => time(row.credited_at) + ' · ' + money(row.amount));
+          const lines = [settings.shop_name || shopId, label + ' · ' + account.role + ' / ' + account.status,
+            'เครดิตคงเหลือ ' + money(account.balance) + ' ณ ' + time(audit.data.as_of),
+            'เพิ่ม–ลดเครดิตล่าสุด', ...(movements.length ? movements : ['ไม่พบรายการ']),
+            'สลิปเติมอัตโนมัติล่าสุด (รายการอ้างอิง อาจซ้ำกับรายการเพิ่มเครดิต)',
+            ...(slips.length ? slips : ['ไม่พบรายการ'])];
+          report = { type: 'flex', altText: 'รายละเอียด Wallet ' + label, contents: {
+            type: 'bubble', body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
+              { type: 'text', text: 'รายละเอียด Wallet รายบัญชี', weight: 'bold', wrap: true },
+              ...lines.map(text => ({ type: 'text', text, size: 'sm', wrap: true })),
+            ] },
+          } };
+        } else {
+          const reportArgs = { p_shop: shopId, p_day: input.day };
+          const [result, coverage] = await Promise.all([
+            db.rpc('daily_group_finance_report', reportArgs), db.rpc('daily_round_coverage_report', reportArgs),
+          ]);
+          if (result.error || !result.data || coverage.error) fail('TABLE_REPORT_UNAVAILABLE', 500);
+          const codes = audit.data.accounts.slice(0,15).map(row => formatMemberCode(shopId,row.member_id)).filter(Boolean);
+          report = dailyFinanceFlex(input.day, settings.shop_name || shopId, {
+            ...result.data, coverage: coverage.data, customer_wallet_liability: audit.data.total,
+            wallet_as_of: audit.data.as_of, wallet_count: audit.data.count, wallet_codes: codes,
+          }, staff.data.display_name);
+        }
         const sent = await fetcher('https://api.line.me/v2/bot/message/push', {
           method: 'POST', headers: { Authorization: 'Bearer ' + settings.line_oa_token,
             'Content-Type': 'application/json', 'X-Line-Retry-Key': input.delivery_id },

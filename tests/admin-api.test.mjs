@@ -541,6 +541,12 @@ test('daily report sends only to the configured partner group', async () => {
       return query;
     },
     async rpc(name,args) {
+      if (name === 'read_shop_wallet_audit') {
+        assert.equal(args.p_shop, 'SHOP_001');
+        return { data: { as_of: '2026-11-13T13:00:00Z', total: 5000, count: 1,
+          accounts: [{ member_id: 'M0001', balance: 5000, role: 'Promoter', status: 'Active',
+            movements: [], slips: [] }] } };
+      }
       assert(['daily_group_finance_report','daily_round_coverage_report'].includes(name));
       if (name === 'daily_round_coverage_report') return { data:{ settled_bills:0 } };
       assert.deepEqual(args,{ p_shop:'SHOP_001', p_day:'2026-11-13' });
@@ -549,16 +555,22 @@ test('daily report sends only to the configured partner group', async () => {
   };
   const handler = makeHandler({ env, createDb:()=>db, fetcher:async (url,options) => {
     if (url.includes('/verify')) return Response.json({ sub:owner, aud:'admin', exp:Date.now()/1000+60 });
-    sent.push(JSON.parse(options.body).to);
+    sent.push(JSON.parse(options.body));
     return new Response();
   } });
   const send = () => handler(request({ action:'table_send_cash_report',day:'2026-11-13',delivery_id:'97b30417-a83c-4825-97da-16132977b4b3' }));
   assert.equal((await send()).status,409);
   shop.partner_group_id = partner;
   assert.equal((await (await send()).json()).recipient_type,'partner_group');
+  assert.equal((await handler(request({ action:'wallet_balance_audit', member_id:'M0001' }))).status,200);
+  assert.equal((await handler(request({ action:'table_send_cash_report',day:'2026-11-13',
+    member_id:'M0001',delivery_id:'97b30417-a83c-4825-97da-16132977b4b3' }))).status,200);
+  assert.match(JSON.stringify(sent[0]), /SHOP001-M0001/);
+  assert.match(JSON.stringify(sent[0]), /ยอดเครดิตคงเหลือ ณ เวลาส่งรายงาน/);
+  assert.match(JSON.stringify(sent[1]), /รายละเอียด Wallet SHOP001-M0001/);
   shop.partner_group_id = 'invalid';
   assert.equal((await send()).status,409);
-  assert.deepEqual(sent,[partner]);
+  assert.deepEqual(sent.map(message => message.to),[partner,partner]);
 });
 
 test('only verified cashier or admin can correct cash-table bills in their own shop', async () => {
