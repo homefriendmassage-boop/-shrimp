@@ -957,7 +957,7 @@ test('wallet notice worker uses its own authorization and sends only queue detai
         return { data: [{
           request_id: 17, kind: 'staff', request_type: 'ถอนเงิน', shop_id: 'SHOP_005',
           member_id: 'M0018', recipient, line_token: 'shop-only-token', retry_key: retryKey,
-          display_name: 'ต้น', amount: '1250.50', requested_at: '2026-12-13T18:30:00Z',
+          display_name: 'ต้น', profile_pic: 'https://profile.line-scdn.net/test', amount: '1250.50', requested_at: '2026-12-13T18:30:00Z',
         }] };
       },
       from(table) {
@@ -983,7 +983,8 @@ test('wallet notice worker uses its own authorization and sends only queue detai
   assert.equal(pushes.length, 1);
   assert.equal(pushes[0].to, recipient);
   const card = pushes[0].messages[0].contents;
-  assert.deepEqual(card.body.contents.map(item => item.text), [
+  assert.equal(card.body.contents.find(item => item.type === 'image')?.url, 'https://profile.line-scdn.net/test');
+  assert.deepEqual(card.body.contents.filter(item => item.type === 'text').map(item => item.text), [
     'รายการถอนเงินรอตรวจ', 'คำขอ #17 · SHOP005-M0018', 'ชื่อ LINE ต้น', 'ยอดเงิน ฿1,250.50',
     'ส่งคำขอ 14 ธ.ค. 2569 01:30 น. (เวลาไทย)',
   ]);

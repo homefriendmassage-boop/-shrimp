@@ -144,11 +144,10 @@ async function notifyWalletPlayer(db, fetcher, env, shopId, request) {
     if (!token || shop.data?.line_notifications_enabled === false) return;
     const credited = request.status === 'Approved' && request.type === 'ฝากเงิน';
     const rejectedDeposit = request.status === 'Rejected' && request.type === 'ฝากเงิน';
-    const profile = credited && request.member_id ? null : await db.from('users').select('display_name,member_id,profile_pic')
+    const profile = credited && request.member_id ? null : await db.from('users').select('display_name,member_id')
       .eq('shop_id', shopId).eq('uid', request.uid).maybeSingle();
     const name = String(request.display_name || profile?.data?.display_name || 'สมาชิก').slice(0, 100);
     const member = formatMemberCode(shopId, request.member_id || profile?.data?.member_id);
-    const picture = lineProfilePicture(request.profile_pic || profile?.data?.profile_pic);
     const titles = { Pending: 'ได้รับคำขอ', Approved: 'ทำรายการสำเร็จ', Rejected: 'คำขอถูกปฏิเสธ' };
     const title = credited ? '🎉 เติมเครดิตสำเร็จ' : rejectedDeposit ? '❌ เติมเงินไม่สำเร็จ' : titles[request.status] + ' · ' + request.type;
     const adminLiff = shop.data?.liff_id_admin || env('MEMBERSHIP_LIFF_ID_ADMIN') || '2012454809-41EMnP1K';
@@ -156,7 +155,6 @@ async function notifyWalletPlayer(db, fetcher, env, shopId, request) {
     const bubble = { type: 'bubble', body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
       { type: 'text', text: title, weight: 'bold', wrap: true,
         ...(rejectedDeposit ? { color: '#B91C1C', size: 'lg' } : {}) },
-      ...(!credited && !rejectedDeposit && picture ? [{ type: 'image', url: picture, size: 'sm', aspectRatio: '1:1', aspectMode: 'cover', align: 'start' }] : []),
       ...(credited ? (member ? [{ type: 'text', text: 'สมาชิก ' + member, wrap: true }] : [])
         : [{ type: 'text', text: name + (member ? ' · สมาชิก ' + member : ''), wrap: true }]),
       { type: 'text', text: (credited ? 'ยอดที่เติม ฿' : 'ยอดรายการ ฿') + Number(request.amount).toLocaleString('th-TH', { maximumFractionDigits: 2 }),
@@ -203,6 +201,7 @@ async function deliverStaffWalletNotices(db, fetcher, env) {
     const title = job.kind === 'overdue' ? 'คำขอ' + job.request_type + 'ค้าง 30 นาทีขึ้นไป'
       : 'รายการ' + job.request_type + 'รอตรวจ';
     const displayName = typeof job.display_name === 'string' ? job.display_name.trim() : '';
+    const picture = lineProfilePicture(job.profile_pic);
     const amount = job.amount == null ? NaN : Number(job.amount);
     const submittedAt = Date.parse(job.requested_at);
     const amountText = Number.isFinite(amount)
@@ -215,6 +214,7 @@ async function deliverStaffWalletNotices(db, fetcher, env) {
       body:{ type:'box',layout:'vertical',spacing:'sm',contents:[
         { type:'text',text:title,weight:'bold',wrap:true },
         { type:'text',text:'คำขอ #' + job.request_id + ' · ' + (formatMemberCode(job.shop_id,job.member_id) || job.shop_id),wrap:true },
+        ...(picture ? [{ type:'image',url:picture,size:'sm',aspectRatio:'1:1',aspectMode:'cover',align:'start' }] : []),
         { type:'text',text:'ชื่อ LINE ' + (displayName || 'ไม่ระบุ'),wrap:true },
         { type:'text',text:'ยอดเงิน ' + amountText,weight:'bold',wrap:true },
         { type:'text',text:'ส่งคำขอ ' + timeText,wrap:true },
@@ -1389,7 +1389,9 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             console.error('wallet request insert error', result.error.code);
             fail('WALLET_REQUEST_UNAVAILABLE', 500);
           }
-          await notifyWalletPlayer(db, fetcher, env, shopId, { uid: claims.sub, type, amount, status: 'Pending', member_id: code, display_name: claims.name, profile_pic: claims.picture,
+          const picture = lineProfilePicture(claims.picture);
+          if (picture) await db.from('users').update({ profile_pic: picture }).eq('shop_id', shopId).eq('uid', claims.sub);
+          await notifyWalletPlayer(db, fetcher, env, shopId, { uid: claims.sub, type, amount, status: 'Pending', member_id: code, display_name: claims.name,
             staff_recipient: ['Admin', 'Superadmin', 'Operator'].includes(profile.data.role) });
           return reply({ ok: true, status: 'Pending' });
         }
@@ -1846,6 +1848,16 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           ? input.rejection_reason.trim().slice(0, 300) : '';
         for (const request of result.data ?? []) {
           await notifyWalletPlayer(db, fetcher, env, shopId, { ...request, rejection_reason: rejectionReason });
+        }
+      }
+      if (spec.table === 'topup_requests' && spec.operation === 'select' &&
+          spec.filters.some(filter => filter.op === 'eq' && filter.column === 'status' && filter.value === 'Pending') &&
+          Array.isArray(result.data)) {
+        const uids = [...new Set(result.data.map(row => row.uid).filter(Boolean))];
+        if (uids.length) {
+          const profiles = await db.from('users').select('uid,profile_pic').eq('shop_id', shopId).in('uid', uids);
+          const pictures = new Map((profiles.data ?? []).map(user => [user.uid, lineProfilePicture(user.profile_pic)]));
+          for (const row of result.data) row.profile_pic = pictures.get(row.uid) ?? null;
         }
       }
       const profileLookup = spec.table === 'users' && spec.operation === 'select' && input.limit === 2 &&
