@@ -9,7 +9,7 @@
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <script src="./config.js?v=member-code-1"></script>
   <script src="./payment-ui.js?v=1"></script>
-  <script src="./platform-billing.js?v=plan-tiers-2"></script>
+  <script src="./platform-billing.js?v=plan-deadline"></script>
   <script src="./shop-rich-menu.js?v=shop-liff-settings-1"></script>
   <style>
     * { box-sizing: border-box; }
@@ -577,8 +577,17 @@
 
     function mountTestFinanceReset(row, shop) {
       const section = document.createElement('details');
+      section.open = new URLSearchParams(location.search).get('reset_finance') === '1';
       const heading = document.createElement('summary');
       heading.textContent = 'รีเซ็ตยอดการเงินทดสอบ';
+      section.append(heading);
+      row.prepend(section);
+      if (String(shop.status).toLowerCase() !== 'inactive') {
+        const message = document.createElement('p');
+        message.textContent = 'ปิดบริการร้านก่อนรีเซ็ตยอดทดสอบ แล้วกลับมาเปิดเมนูนี้อีกครั้ง';
+        section.append(message);
+        return;
+      }
       const form = document.createElement('form');
       const instructions = document.createElement('label');
       instructions.textContent = 'ยอดและประวัติการเงินของร้านนี้จะถูกลบถาวร พิมพ์ ' + shop.shop_id + ' เพื่อยืนยัน';
@@ -592,8 +601,7 @@
       const feedback = document.createElement('p');
       feedback.setAttribute('role', 'status');
       form.append(instructions, submit, feedback);
-      section.append(heading, form);
-      row.append(section);
+      section.append(form);
       form.addEventListener('submit', async event => {
         event.preventDefault();
         if (submit.disabled) return;
@@ -816,8 +824,11 @@
           addControl(row, shop, 'line_notifications_enabled', !shop.line_notifications_enabled,
             shop.line_notifications_enabled ? 'ปิดการแจ้งเตือน LINE' : 'เปิดการแจ้งเตือน LINE');
           addControl(row, shop, 'live_enabled', !shop.live_enabled, shop.live_enabled ? 'ปิดเมนู LIVE สด' : 'เปิดเมนู LIVE สด');
+          const liveInfo = document.createElement('small');
+          liveInfo.textContent = 'LIVE ใช้ได้ทุกแพ็กเกจ ควบคุมจากปุ่มเปิด–ปิดด้านบน';
+          row.append(liveInfo);
           addLiveLink(row, shop);
-          if (!active) mountTestFinanceReset(row, shop);
+          mountTestFinanceReset(row, shop);
         }
         byId('title').textContent = 'รายละเอียดการเปิด–ปิดระบบ';
         byId('platform-panel').hidden = false;

@@ -125,6 +125,16 @@ export async function mountSaasAdmin() {
       const planLabel = Object.hasOwn(planLabels, planCode) ? planLabels[planCode] : 'ยังไม่มีแพ็กเกจ';
       state.append(shop.shop_id + ' · ', label, ' · ' + planLabel);
       if (!shop.current_plan && ['starter', 'basic', 'pro'].includes(planCode)) state.append(' (ที่สมัคร)');
+      const deadline = shop.current_plan ? shop.paid_until : planCode === 'free' ? shop.trial_ends_at : null;
+      if (Number.isFinite(Date.parse(deadline))) {
+        const date = new Date(deadline).toLocaleString('th-TH', {
+          dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok',
+        });
+        const period = shop.current_plan ? 'รอบชำระ' : 'ช่วงทดลอง';
+        state.append(' · ' + period + (Date.parse(deadline) > Date.now() ? ' สิ้นสุด ' : ' สิ้นสุดแล้ว ') + date + ' น.');
+      } else if (planCode === 'free') {
+        state.append(' · ยังไม่มีวันสิ้นสุดทดลอง');
+      }
       if (shop.branch_pending) state.append(' · มีคำขอเปิดสาขา');
       details.append(name, state);
       const control = document.createElement('button');
@@ -143,7 +153,10 @@ export async function mountSaasAdmin() {
       const notices = document.createElement('a');
       notices.href = settings.href + '&notice=1';
       notices.textContent = 'ตั้งแจ้งเตือน LINE';
-      actions.append(control, settings, notices);
+      const reset = document.createElement('a');
+      reset.href = settings.href + '&reset_finance=1';
+      reset.textContent = 'รีเซ็ตยอดทดสอบ';
+      actions.append(control, settings, notices, reset);
       row.append(details, actions);
       shops.append(row);
     }

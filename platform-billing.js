@@ -116,9 +116,15 @@ function createPlatformBilling(dialog, onPaid) {
     const products = new Map(data.products.map(product => [product.sku, product]));
     const plan = products.get(data.current_plan);
     const periodEnd = data.period_end || data.paid_until;
+    const trialEnd = shop.trial_ends_at;
+    const trialInfo = Number.isFinite(Date.parse(trialEnd))
+      ? Date.parse(trialEnd) > Date.now()
+        ? ' · ทดลองได้ถึง ' + formatDate(trialEnd) + ' · เลือกแพ็กเกจด้านล่างก่อนหมดช่วงทดลองเพื่อใช้งานต่อ'
+        : ' · หมดช่วงทดลองเมื่อ ' + formatDate(trialEnd) + ' · เลือกแพ็กเกจด้านล่างเพื่อใช้งานต่อ'
+      : ' · ยังไม่มีวันสิ้นสุดทดลอง';
     byId('billing-plan').textContent = plan && periodEnd
       ? plan.label + ' · ' + (Date.parse(periodEnd) > Date.now() ? 'ใช้ได้ถึง ' : 'ครบกำหนด ') + formatDate(periodEnd)
-      : data.requested_plan === 'free' ? 'แพ็กเกจ Free' : 'เลือกแพ็กเกจรายเดือน';
+      : data.requested_plan === 'free' ? 'แพ็กเกจ Free' + trialInfo : 'เลือกแพ็กเกจรายเดือน';
     byId('billing-next-plan').textContent = data.next_plan && data.next_start
       ? 'รอบถัดไป ' + (products.get(data.next_plan)?.label || data.next_plan) + ' เริ่ม ' + formatDate(data.next_start) : '';
     const balance = 'โควตาซื้อเพิ่มคงเหลือ ' + Number(data.slip_balance).toLocaleString('th-TH') + ' ครั้ง';
