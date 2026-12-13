@@ -215,19 +215,24 @@ Deno.serve(async (req) => {
         const token = settings.data?.line_oa_token;
         if (token && settings.data?.line_notifications_enabled !== false) {
           const title = "🎉 เติมเครดิตสำเร็จ";
+          const color = "#1D4ED8";
+          const time = new Date().toLocaleString("th-TH", {
+            dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok",
+          });
           const message = { type: "flex", altText: title, contents: {
             type: "bubble",
             body: { type: "box", layout: "vertical", spacing: "sm", contents: [
-              { type: "text", text: title, weight: "bold", wrap: true },
+              { type: "text", text: title, weight: "bold", color, wrap: true },
               { type: "text", text: "สมาชิก " + formatMemberCode(shop, member.data.member_id), wrap: true },
-              { type: "text", text: "ยอดที่เติม ฿" + Number(amount).toLocaleString("th-TH", { maximumFractionDigits: 2 }), size: "xl", weight: "bold", color: "#047857", wrap: true },
+              { type: "text", text: "ยอดที่เติม ฿" + Number(amount).toLocaleString("th-TH", { maximumFractionDigits: 2 }), size: "xl", weight: "bold", color, wrap: true },
+              { type: "text", text: "วันที่และเวลา " + time + " น. (เวลาไทย)", wrap: true },
             ] },
           } };
           const recipient = await db.rpc("resolve_shop_oa_recipient", { p_shop: shop, p_member: uid });
           if (recipient.error || !recipient.data) return reply("CREDITED", 200);
           const flex = {
             ...message, contents: { ...message.contents, footer: { type: "box", layout: "vertical", contents: [{
-              type: "button", style: "primary", action: {
+              type: "button", style: "primary", color, action: {
                 type: "uri", label: "เข้าหน้าใช้งาน", uri: shopPlayerUrl(env, shop, await readShopPlayerOverride(db, shop)),
               },
             }] } },

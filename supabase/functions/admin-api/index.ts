@@ -152,13 +152,17 @@ async function notifyWalletPlayer(db, fetcher, env, shopId, request) {
     const title = credited ? '🎉 เติมเครดิตสำเร็จ' : rejectedDeposit ? '❌ เติมเงินไม่สำเร็จ' : titles[request.status] + ' · ' + request.type;
     const adminLiff = shop.data?.liff_id_admin || env('MEMBERSHIP_LIFF_ID_ADMIN') || '2012454809-41EMnP1K';
     const opensQueue = request.status === 'Pending' && request.staff_recipient === true;
+    const color = request.type === 'ฝากเงิน' ? '#1D4ED8' : '#B91C1C';
+    const time = new Date().toLocaleString('th-TH', {
+      dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok',
+    });
     const bubble = { type: 'bubble', body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
-      { type: 'text', text: title, weight: 'bold', wrap: true,
-        ...(rejectedDeposit ? { color: '#B91C1C', size: 'lg' } : {}) },
+      { type: 'text', text: title, weight: 'bold', color, size: 'lg', wrap: true },
       ...(credited ? (member ? [{ type: 'text', text: 'สมาชิก ' + member, wrap: true }] : [])
         : [{ type: 'text', text: name + (member ? ' · สมาชิก ' + member : ''), wrap: true }]),
       { type: 'text', text: (credited ? 'ยอดที่เติม ฿' : 'ยอดรายการ ฿') + Number(request.amount).toLocaleString('th-TH', { maximumFractionDigits: 2 }),
-        ...(credited ? { size: 'xl', weight: 'bold', color: '#047857' } : {}), wrap: true },
+        size: 'xl', weight: 'bold', color, wrap: true },
+      { type: 'text', text: 'วันที่และเวลา ' + time + ' น. (เวลาไทย)', wrap: true },
       ...(rejectedDeposit ? [{ type: 'box', layout: 'vertical', spacing: 'xs', paddingAll: '12px',
         backgroundColor: '#FEE2E2', cornerRadius: 'md', contents: [
           { type: 'text', text: 'เหตุผลที่แอดมินปฏิเสธ', color: '#991B1B', weight: 'bold', wrap: true },
@@ -170,7 +174,7 @@ async function notifyWalletPlayer(db, fetcher, env, shopId, request) {
       : shopPlayerUrl(env, shopId, await readShopPlayerOverride(db, shopId));
     if (!opensQueue || /^\d+-[a-zA-Z0-9]+$/.test(adminLiff)) {
       bubble.footer = { type: 'box', layout: 'vertical', contents: [{
-        type: 'button', style: 'primary', ...(rejectedDeposit ? { color: '#B91C1C' } : {}), action: {
+        type: 'button', style: 'primary', color, action: {
           type: 'uri', label: opensQueue ? 'ตรวจสอบรายการ' : credited ? 'เข้าหน้าใช้งาน' : 'เปิดหน้า Player', uri,
         },
       }] };
