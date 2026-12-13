@@ -206,7 +206,12 @@
         <label>LINE Group ID ของร้าน
           <input name="group_id" pattern="C[0-9a-f]{32}" placeholder="ขึ้นต้นด้วย C">
         </label>
-        <button class="secondary" type="button" data-capture="group">ดึง Group ID</button>
+        <button class="secondary" type="button" data-capture="group">ดึง Group ID กลุ่มแอดมิน</button>
+        <label>LINE Group ID กลุ่มหุ้นส่วน
+          <input name="partner_group_id" pattern="C[0-9a-fA-F]{32}" placeholder="ขึ้นต้นด้วย C">
+        </label>
+        <button class="secondary" type="button" data-capture="partner">ดึง Group ID กลุ่มหุ้นส่วน</button>
+        <small>กลุ่มนี้รับ Flex รายงานประจำวันเมื่อกดส่งจากหลังบ้าน</small>
         <small>ให้เจ้าของร้านเพิ่ม OA เป็นเพื่อน ส่วนกลุ่มให้เปิด Allow bot to join group chats แล้วเชิญ OA ของร้านเข้ากลุ่ม</small>
         <p>รายการสมาชิกใหม่ ฝากเงินรอตรวจ และถอนเงินจะแจ้งเข้ากลุ่มร้าน ถ้ายังไม่มีกลุ่ม ระบบจะแจ้งผู้รับที่ตั้งไว้</p>
         <label>เวลาเปิดรับจัดการถอนเงิน <input type="time" name="wallet_notice_open"></label>
@@ -316,6 +321,8 @@
       SHOP_OR_OA_NOT_READY: 'ร้านนี้ยังไม่พร้อมเปิด กรุณาตรวจการตั้งค่า LINE OA',
       WALLET_NOTICE_HOURS_INVALID: 'ระบุเวลาเปิดและปิดให้ครบ และให้เวลาทำการอย่างน้อย 30 นาที',
       NOTICE_RECIPIENT_INVALID: 'กรุณากรอก LINE User ID ที่ขึ้นต้นด้วย U ตามด้วยอักขระ 32 ตัว',
+      NOTICE_PARTNER_GROUP_INVALID: 'Group ID กลุ่มหุ้นส่วนต้องขึ้นต้นด้วย C',
+      NOTICE_PARTNER_GROUP_NOT_FOUND: 'กรุณาเชิญ OA ร้านนี้เข้ากลุ่มหุ้นส่วนก่อนบันทึก',
       NOTICE_GROUP_NOT_FOUND: 'OA ร้านนี้ยังเข้าถึงกลุ่มนี้ไม่ได้ กรุณาเชิญ OA เข้ากลุ่มก่อน',
       NOTICE_CAPTURE_EXPIRED: 'รหัสดึง ID หมดอายุ กรุณาสร้างใหม่',
       NOTICE_RECIPIENT_NOT_FOUND: 'OA ร้านนี้มองไม่เห็นบัญชีผู้รับ กรุณาตรวจ Provider และเพิ่ม OA เป็นเพื่อน',
@@ -484,6 +491,7 @@
       byId('notice-title').textContent = 'ผู้รับแจ้งเตือน LINE · ' + shop.shop_name;
       noticeForm.elements.recipient_uid.value = shop.membership_notice_recipient_uid || '';
       noticeForm.elements.group_id.value = shop.admin_group_id || '';
+      noticeForm.elements.partner_group_id.value = shop.partner_group_id || '';
       noticeForm.elements.wallet_notice_open.value = (shop.wallet_notice_open || '').slice(0,5);
       noticeForm.elements.wallet_notice_close.value = (shop.wallet_notice_close || '').slice(0,5);
       noticeCapture = null;
@@ -499,14 +507,14 @@
         const kind = button.dataset.capture;
         button.disabled = true;
         try {
-          const { code } = await request('platform_capture_notice', { target_shop_id: shop, kind });
+          const { code } = await request('platform_capture_notice', { target_shop_id: shop, kind: kind === 'partner' ? 'group' : kind });
           if (noticeShopId !== shop || !noticeDialog.open) return;
           noticeCapture = { code, kind, shop };
           byId('notice-capture').hidden = false;
           byId('notice-capture-code').value = 'รับไอดี ' + code;
           byId('notice-capture-help').textContent = kind === 'owner'
             ? 'ให้เจ้าของร้านส่งข้อความนี้ในแชตส่วนตัวกับ OA ของร้าน ภายใน 10 นาที'
-            : 'ส่งข้อความนี้ในกลุ่ม LINE ที่มี OA ของร้าน ภายใน 10 นาที';
+            : (kind === 'partner' ? 'ส่งข้อความนี้ในกลุ่ม LINE หุ้นส่วน' : 'ส่งข้อความนี้ในกลุ่ม LINE แอดมิน') + ' ที่มี OA ของร้าน ภายใน 10 นาที';
           byId('notice-status').textContent = '';
         } catch (error) {
           byId('notice-status').textContent = errors[error.message] || 'สร้างรหัสดึง ID ไม่สำเร็จ';
@@ -527,10 +535,11 @@
       button.disabled = true;
       try {
         const { recipient_id } = await request('platform_capture_notice', {
-          target_shop_id: capture.shop, kind: capture.kind, code: capture.code,
+          target_shop_id: capture.shop, kind: capture.kind === 'partner' ? 'group' : capture.kind, code: capture.code,
         });
         if (capture !== noticeCapture || !noticeDialog.open) return;
-        if (recipient_id) noticeForm.elements[capture.kind === 'owner' ? 'recipient_uid' : 'group_id'].value = recipient_id;
+        const captureField = { owner: 'recipient_uid', group: 'group_id', partner: 'partner_group_id' };
+        if (recipient_id) noticeForm.elements[captureField[capture.kind]].value = recipient_id;
         byId('notice-status').textContent = recipient_id ? 'ดึง ID แล้ว กดตรวจและบันทึกผู้รับ' : 'ยังไม่พบข้อความ กรุณาตรวจว่าได้ส่งไปที่ OA หรือกลุ่มของร้านแล้ว';
       } catch (error) {
         byId('notice-status').textContent = errors[error.message] || 'ดึง ID ไม่สำเร็จ';
@@ -552,6 +561,7 @@
           target_shop_id: noticeShopId,
           recipient_uid: noticeForm.elements.recipient_uid.value,
           group_id: noticeForm.elements.group_id.value,
+          partner_group_id: noticeForm.elements.partner_group_id.value,
           wallet_notice_open: noticeForm.elements.wallet_notice_open.value,
           wallet_notice_close: noticeForm.elements.wallet_notice_close.value,
         });

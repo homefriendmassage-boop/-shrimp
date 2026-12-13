@@ -754,7 +754,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           invitations = issued.data ?? [];
         }
         if (canInvite) {
-          const managed = await db.from('shops').select('shop_id,shop_name,status,line_oa_token,line_oa_bot_uid,live_enabled,line_notifications_enabled,membership_notice_recipient_uid,admin_group_id,wallet_notice_open,wallet_notice_close').order('shop_id');
+          const managed = await db.from('shops').select('shop_id,shop_name,status,line_oa_token,line_oa_bot_uid,live_enabled,line_notifications_enabled,membership_notice_recipient_uid,admin_group_id,partner_group_id,wallet_notice_open,wallet_notice_close').order('shop_id');
           const [liveSettings, branchRequests] = await Promise.all([
             db.from('shop_live_links').select('shop_id,live_url'),
             db.from('platform_branch_requests').select('source_shop_id').is('invite_id', null),
@@ -803,14 +803,20 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
 
         const recipient = typeof input.recipient_uid === 'string' ? input.recipient_uid.trim() : null;
         const group = typeof input.group_id === 'string' ? input.group_id.trim() : null;
+        const partner = typeof input.partner_group_id === 'string' ? input.partner_group_id.trim() : null;
+        if (input.partner_group_id !== undefined && (partner === null || (partner && !/^C[0-9a-f]{32}$/i.test(partner)))) {
+          fail('NOTICE_PARTNER_GROUP_INVALID');
+        }
         if (recipient === null || (recipient && !/^U[0-9a-f]{32}$/.test(recipient)) ||
             (group && !/^C[0-9a-f]{32}$/.test(group))) fail('NOTICE_RECIPIENT_INVALID');
         const runtime = await db.from('shop_oa_runtime').select('line_oa_token').eq('shop_id', target).maybeSingle();
         if (runtime.error) fail('SHOP_PORTAL_UNAVAILABLE', 500);
-        if ((recipient || group) && !runtime.data?.line_oa_token) fail('SHOP_OA_NOT_READY', 409);
+        if ((recipient || group || partner) && !runtime.data?.line_oa_token) fail('SHOP_OA_NOT_READY', 409);
+        let partnerName = null;
         for (const [id, path, error] of [
           [recipient, 'profile/' + recipient, 'NOTICE_RECIPIENT_NOT_FOUND'],
           [group, 'group/' + group + '/summary', 'NOTICE_GROUP_NOT_FOUND'],
+          [partner, 'group/' + partner + '/summary', 'NOTICE_PARTNER_GROUP_NOT_FOUND'],
         ]) {
           if (!id) continue;
           let verified;
@@ -819,12 +825,20 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
               headers: { Authorization: 'Bearer ' + runtime.data.line_oa_token }, signal: AbortSignal.timeout(5000),
             });
           } catch { fail('OA_VERIFY_UNAVAILABLE', 503); }
-          if (verified.status === 400 || verified.status === 404 || (id === group && verified.status === 403)) fail(error, 422);
+          if (verified.status === 400 || verified.status === 404 || (error !== 'NOTICE_RECIPIENT_NOT_FOUND' && verified.status === 403)) fail(error, 422);
           if (verified.status === 401 || verified.status === 403) fail('OA_TOKEN_INVALID', 422);
           if (!verified.ok) fail('OA_VERIFY_UNAVAILABLE', 503);
+          if (error === 'NOTICE_PARTNER_GROUP_NOT_FOUND') {
+            const summary = await verified.json().catch(() => null);
+            partnerName = typeof summary?.groupName === 'string' ? summary.groupName.trim().slice(0,100) || null : null;
+          }
         }
         const values = { membership_notice_recipient_uid: recipient || null };
         if (group !== null) values.admin_group_id = group || null;
+        if (partner !== null) {
+          values.partner_group_id = partner || null;
+          values.partner_group_name = partnerName;
+        }
         if (input.wallet_notice_open !== undefined || input.wallet_notice_close !== undefined) {
           const { wallet_notice_open: open, wallet_notice_close: close } = input;
           const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -1395,7 +1409,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       }
       if (staff.error) fail('DATABASE_ERROR', 500);
       if (!staff.data || staff.data.status !== 'Active' || !['Admin', 'Superadmin', 'Operator', 'Cashier', 'MC'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
-      const shop = await db.from('shops').select('shop_id,status').eq('shop_id', shopId).maybeSingle();
+      const shop = await db.from('shops').select('shop_id,status,partner_group_id,partner_group_name').eq('shop_id', shopId).maybeSingle();
       if (shop.error) fail('DATABASE_ERROR', 500);
       if (!shop.data || String(shop.data.status).toLowerCase() !== 'active') fail('SHOP_NOT_AVAILABLE', 403);
       if (staff.data.role === 'MC' && !['access','query','round_finalize'].includes(input.action)) {
@@ -1536,7 +1550,8 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         if (staff.data.role === 'MC' && !(await planFeatures(db, shopId)).tables) fail('PLAN_TABLES_REQUIRED', 403);
         const picture = lineProfilePicture(claims.picture);
         if (picture) await db.from('users').update({ profile_pic: picture }).eq('shop_id', shopId).eq('uid', claims.sub);
-        return reply({ ok: true, staff: staff.data, can_create_shop: await canCreateShop() });
+        return reply({ ok: true, staff: staff.data, can_create_shop: await canCreateShop(),
+          ...(shop.data.partner_group_name ? { partner_group_name: shop.data.partner_group_name } : {}) });
       }
       if (['table_cash_report', 'table_send_cash_report', 'daily_referral_commission', 'daily_staff_round_report'].includes(input.action)) {
         if (staff.data.role === 'Operator') fail('ADMIN_REQUIRED', 403);
@@ -1558,16 +1573,12 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           if (result.error) fail('TABLE_REPORT_UNAVAILABLE', 500);
           return reply({ ok: true, tables: result.data });
         }
-        const runtime = await db.from('shop_oa_runtime').select('shop_name,line_oa_token,admin_group_id,membership_notice_recipient_uid,line_notifications_enabled')
+        const runtime = await db.from('shop_oa_runtime').select('shop_name,line_oa_token,line_notifications_enabled')
           .eq('shop_id', shopId).maybeSingle();
         if (runtime.error) fail('TABLE_REPORT_UNAVAILABLE', 500);
         const settings = runtime.data;
-        const groupId = settings?.admin_group_id?.trim() || '';
-        const ownerId = settings?.membership_notice_recipient_uid?.trim() || '';
-        const recipient = groupId || ownerId;
-        const recipientType = groupId ? 'group' : 'owner';
-        const validRecipient = groupId ? /^C[0-9a-f]{32}$/i.test(groupId) : /^U[0-9a-f]{32}$/i.test(ownerId);
-        if (!settings?.line_oa_token || settings.line_notifications_enabled === false || !validRecipient) {
+        const recipient = shop.data.partner_group_id?.trim() || '';
+        if (!settings?.line_oa_token || settings.line_notifications_enabled === false || !/^C[0-9a-f]{32}$/i.test(recipient)) {
           fail('TABLE_REPORT_LINE_NOT_READY', 409);
         }
         const reportArgs = { p_shop: shopId, p_day: input.day };
@@ -1584,7 +1595,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           signal: AbortSignal.timeout(8000),
         });
         if (!sent.ok && !(sent.status === 409 && sent.headers.has('x-line-accepted-request-id'))) fail('TABLE_REPORT_LINE_FAILED', 502);
-        return reply({ ok: true, recipient_type: recipientType });
+        return reply({ ok: true, recipient_type: 'partner_group' });
       }
       if (input.action === 'table_cash_bet') {
         if (typeof input.table_no !== 'string' || !/^\d{1,8}$/.test(input.table_no) ||

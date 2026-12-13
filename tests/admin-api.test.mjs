@@ -526,15 +526,17 @@ test('daily report labels cash movements separately from wallet credit and perfo
   });
 });
 
-test('daily report sends to the owner until a group is configured', async () => {
+test('daily report sends only to the configured partner group', async () => {
   const owner = 'U' + 'a'.repeat(32);
   const group = 'C' + 'b'.repeat(32);
-  const settings = { shop_name:'บ่อทดสอบ', line_oa_token:'shop-token', membership_notice_recipient_uid:owner };
+  const partner = 'C' + 'c'.repeat(32);
+  const shop = { status:'active' };
+  const settings = { shop_name:'บ่อทดสอบ', line_oa_token:'shop-token', membership_notice_recipient_uid:owner, admin_group_id:group };
   const sent = [];
   const env = name => ({ LINE_CHANNEL_ID_ADMIN:'admin', SUPABASE_URL:'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY:'secret' })[name];
   const db = {
     from(table) {
-      const row = { users:{ role:'Admin', status:'Active' }, shops:{ status:'active' }, shop_oa_runtime:settings }[table];
+      const row = { users:{ role:'Admin', status:'Active' }, shops:shop, shop_oa_runtime:settings }[table];
       const query = { select:()=>query, eq:()=>query, maybeSingle:async()=>({ data:row }) };
       return query;
     },
@@ -551,12 +553,12 @@ test('daily report sends to the owner until a group is configured', async () => 
     return new Response();
   } });
   const send = () => handler(request({ action:'table_send_cash_report',day:'2026-11-13',delivery_id:'97b30417-a83c-4825-97da-16132977b4b3' }));
-  assert.equal((await (await send()).json()).recipient_type,'owner');
-  settings.admin_group_id = group;
-  assert.equal((await (await send()).json()).recipient_type,'group');
-  settings.admin_group_id = 'invalid';
   assert.equal((await send()).status,409);
-  assert.deepEqual(sent,[owner,group]);
+  shop.partner_group_id = partner;
+  assert.equal((await (await send()).json()).recipient_type,'partner_group');
+  shop.partner_group_id = 'invalid';
+  assert.equal((await send()).status,409);
+  assert.deepEqual(sent,[partner]);
 });
 
 test('only verified cashier or admin can correct cash-table bills in their own shop', async () => {
