@@ -271,6 +271,7 @@ export function createShopPaymentsHandler({ env, fetcher = fetch, createDb = cre
             type: 'bubble', body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
               { type: 'text', text: 'ยืนยันคำขอถอนเงิน', weight: 'bold', color, size: 'lg' },
               { type: 'text', text: 'สมาชิก ' + formatMemberCode(shop, member.data.member_id), wrap: true },
+              { type: 'text', text: 'เลขอ้างอิงคำขอ ' + stored.data.id, wrap: true },
               { type: 'text', text: 'วันที่และเวลา ' + time + ' น. (เวลาไทย)', wrap: true },
               { type: 'text', text: 'ยอดรับ ฿' + total + ' · ' + (destination === 'promptpay' ? 'พร้อมเพย์' : 'บัญชี') + ' ลงท้าย ' + number.slice(-4), wrap: true },
               ...(name ? [{ type: 'text', text: 'ผู้รับ ' + name, wrap: true }] : []),

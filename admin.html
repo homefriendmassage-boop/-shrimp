@@ -6,7 +6,7 @@
   <title>Admin Panel - บ่อตกกุ้ง</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="admin-api-client.js?v=read-retry-1"></script>
+  <script src="admin-api-client.js?v=wallet-notice-open"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -905,7 +905,7 @@
       } catch { /* A shop name lookup must not delay sign-in. */ }
     }
 
-    const adminLoginParams = ['shop', 'tab', 'shop_invite', 'staff_invite', 'shop_portal', 'saas_shop', 'notice', 'saas'];
+    const adminLoginParams = ['shop', 'tab', 'wallet_notice', 'shop_invite', 'staff_invite', 'shop_portal', 'saas_shop', 'notice', 'saas'];
 
     function adminLoginTarget(params) {
       const target = new URL(location.pathname, location.origin);
@@ -998,6 +998,13 @@
           if (document.getElementById('adminTabs').style.display === 'flex' &&
               ['pending', 'tables'].includes(requestedTab)) {
             switchAdminTab(requestedTab);
+          }
+          const openedNotice = new URLSearchParams(window.location.search).get('wallet_notice') || urlParams.get('wallet_notice');
+          if (requestedTab === 'pending' && /^[0-9]{1,20}$/.test(openedNotice || '') &&
+              ['Admin', 'Superadmin'].includes(currentUserRole)) {
+            void _supabase.openWalletNotice(openedNotice).catch(() => {
+              showWalletQueueStatus('เปิดคิวได้ แต่ส่งชื่อผู้เปิดไปกลุ่ม LINE ไม่สำเร็จ');
+            });
           }
           if (!['Operator','MC'].includes(currentUserRole)) await loadGeneralMembershipRequests();
 
