@@ -1,3 +1,4 @@
+import { formatMemberCode } from '../_shared/member-code.mjs';
 import { readShopPlayerOverride, shopPlayerChannel, shopPlayerUrl } from '../_shared/shop-player-login.mjs';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
@@ -259,19 +260,25 @@ export function createShopPaymentsHandler({ env, fetcher = fetch, createDb = cre
       link.searchParams.set('shop', shop);
       link.searchParams.set('withdraw_confirm', stored.data.id);
       const total = Number(amount).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const color = '#B91C1C';
+      const time = new Date().toLocaleString('th-TH', {
+        dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok',
+      });
       const sent = await fetcher('https://api.line.me/v2/bot/message/push', {
         method: 'POST', headers: { Authorization: 'Bearer ' + oa.data.line_oa_token, 'Content-Type': 'application/json', 'X-Line-Retry-Key': stored.data.id },
         body: JSON.stringify({ to: target.data, messages: [{
           type: 'flex', altText: 'ยืนยันคำขอถอนเงิน', contents: {
             type: 'bubble', body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
-              { type: 'text', text: 'ยืนยันคำขอถอนเงิน', weight: 'bold', size: 'lg' },
+              { type: 'text', text: 'ยืนยันคำขอถอนเงิน', weight: 'bold', color, size: 'lg' },
+              { type: 'text', text: 'สมาชิก ' + formatMemberCode(shop, member.data.member_id), wrap: true },
+              { type: 'text', text: 'วันที่และเวลา ' + time + ' น. (เวลาไทย)', wrap: true },
               { type: 'text', text: 'ยอดรับ ฿' + total + ' · ' + (destination === 'promptpay' ? 'พร้อมเพย์' : 'บัญชี') + ' ลงท้าย ' + number.slice(-4), wrap: true },
               ...(name ? [{ type: 'text', text: 'ผู้รับ ' + name, wrap: true }] : []),
               ...(bonus ? [{ type: 'text', text: 'ค่าบริการ ฿' + (feeCents / 100).toFixed(2) +
                 ' · หักโบนัสรวม ฿' + ((amountCents + feeCents) / 100).toFixed(2), wrap: true }] : []),
               { type: 'text', text: 'กดยืนยันเพื่อส่งเข้าคิวรอโอนเงิน', wrap: true },
             ] }, footer: { type: 'box', layout: 'vertical', contents: [
-              { type: 'button', style: 'primary', action: { type: 'uri', label: 'ยืนยันถอนเงิน', uri: link.href } },
+              { type: 'button', style: 'primary', color, action: { type: 'uri', label: 'ยืนยันถอนเงิน', uri: link.href } },
             ] },
           },
         }] }), signal: AbortSignal.timeout(8000),
