@@ -7,7 +7,8 @@ create table public.shops (
   line_oa_token text, line_notifications_enabled boolean, liff_id_admin text
 );
 create view public.shop_oa_runtime as select * from public.shops;
-create table public.users (shop_id text, uid text, profile_pic text);
+create table public.users (shop_id text, uid text, profile_pic text, display_name text);
+create table public.membership_applications(shop_id text,line_uid text,profile_pic text,display_name text);
 create table public.topup_requests (
   id integer generated always as identity primary key,
   shop_id text, status text, type text, member_id text, uid text, amount numeric, display_name text, created_at timestamptz not null default now()
@@ -15,6 +16,7 @@ create table public.topup_requests (
 \ir ../supabase/migrations/20261213100000_shop_staff_wallet_notices.sql
 \ir ../supabase/migrations/20261213150000_wallet_notice_details.sql
 \ir ../supabase/migrations/20261213160000_wallet_notice_profile.sql
+\ir ../supabase/migrations/20261213190000_wallet_notice_oa_profiles.sql
 
 do $test$
 declare
@@ -36,7 +38,9 @@ begin
     values('SHOP_002','Pending','ฝากเงิน','M0002'),('SHOP_001','Approved','ฝากเงิน','M0003');
   assert (select count(*) from shop_staff_wallet_notices)=3;
   update topup_requests set uid='wallet-user' where id=wallet_id;
-  insert into users values ('SHOP_001','wallet-user','correct-picture'), ('SHOP_002','wallet-user','other-picture');
+  insert into users values ('SHOP_001','wallet-user',null,null), ('SHOP_002','wallet-user','other-picture','other-name');
+  insert into membership_applications values ('SHOP_001','wallet-user','correct-picture','ต้น');
+  update topup_requests set display_name='' where id=wallet_id;
   create temporary table notice_test as select * from public.claim_shop_staff_wallet_notices();
   assert (select bool_and(amount=1250.50 and display_name='ต้น' and profile_pic='correct-picture' and requested_at is not null) from notice_test where request_id=wallet_id);
   assert (select count(*) from notice_test)=3;

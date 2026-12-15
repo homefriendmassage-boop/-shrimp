@@ -913,7 +913,7 @@
       } catch { /* A shop name lookup must not delay sign-in. */ }
     }
 
-    const adminLoginParams = ['shop', 'tab', 'wallet_notice', 'shop_invite', 'staff_invite', 'shop_portal', 'saas_shop', 'notice', 'saas'];
+    const adminLoginParams = ['shop', 'tab', 'wallet_notice', 'membership_notice', 'shop_invite', 'staff_invite', 'shop_portal', 'saas_shop', 'notice', 'saas'];
 
     function adminLoginTarget(params) {
       const target = new URL(location.pathname, location.origin);
@@ -1015,6 +1015,13 @@
             });
           }
           if (!['Operator','MC'].includes(currentUserRole)) await loadGeneralMembershipRequests();
+          const membershipNotice = urlParams.get('membership_notice');
+          if (membershipNotice && requestedTab === 'pending') {
+            void generalMembershipCall({ action: 'open_notice', id: membershipNotice }).catch(() => {
+              const status = document.getElementById('generalMembershipStatus');
+              status.textContent += ' · ส่งชื่อผู้เปิดตรวจไปกลุ่ม LINE ไม่สำเร็จ';
+            });
+          }
 
           let hashData = window.location.hash; 
           if (['Admin', 'Superadmin'].includes(currentUserRole) && urlParams.get('tab') !== 'pending' && new URLSearchParams(window.location.search).get('tab') !== 'pending' && hashData && hashData.length > 1) {

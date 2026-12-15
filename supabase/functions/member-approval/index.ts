@@ -40,7 +40,7 @@ async function verifyToken(token, clientId) {
   if (!response.ok) return null;
   const claims = await response.json();
   return /^U[0-9a-f]{32}$/i.test(claims.sub) && claims.aud === clientId && Number(claims.exp) * 1000 > Date.now()
-    ? { uid: claims.sub, picture: linePicture(claims.picture) } : null;
+    ? { uid: claims.sub, name: typeof claims.name === 'string' ? claims.name.trim().slice(0, 80) : '', picture: linePicture(claims.picture) } : null;
 }
 
 function linePicture(value) {
@@ -72,10 +72,14 @@ function membershipFlex(shop, application, kind, override) {
   if (submitted && !/^\d+-[A-Za-z0-9]+$/.test(liffId)) throw new Error('MEMBERSHIP_LIFF_ID_INVALID');
   const url = new URL(submitted ? 'https://liff.line.me/' + liffId : shopPlayerUrl(env, shop.shop_id, override));
   url.searchParams.set('shop', shop.shop_id);
-  if (submitted) url.searchParams.set('tab', 'pending');
+  if (submitted) {
+    url.searchParams.set('tab', 'pending');
+    if (/^C[0-9a-f]{32}$/i.test(shop.admin_group_id || '')) url.searchParams.set('membership_notice', application.id);
+  }
+  const picture = submitted ? linePicture(application.profile_pic) : null;
   const details = [
     shop.shop_name || 'บ่อตกกุ้ง',
-    ...(!submitted ? ['สมาชิก: ' + (application.display_name || 'สมาชิก')] : []),
+    (submitted ? 'ชื่อ LINE: ' : 'สมาชิก: ') + (application.display_name || (submitted ? 'ไม่ระบุ' : 'สมาชิก')),
     'รหัสสมาชิก: ' + (formatMemberCode(shop.shop_id, application.member_id) || '—')
   ];
   return {
@@ -86,6 +90,7 @@ function membershipFlex(shop, application, kind, override) {
         type: 'box', layout: 'vertical', spacing: 'md',
         contents: [
           { type: 'text', text: title, weight: 'bold', size: 'lg', color: '#087E54', wrap: true },
+          ...(picture ? [{ type: 'image', url: picture, size: 'sm', aspectRatio: '1:1', aspectMode: 'cover', align: 'start' }] : []),
           ...details.map(text => ({ type: 'text', text: String(text).slice(0, 180), size: 'sm', wrap: true }))
         ]
       },
@@ -174,12 +179,12 @@ Deno.serve(async req => {
   try { input = await req.json(); } catch { return error('INVALID_JSON'); }
   if (!input || typeof input !== 'object' || Array.isArray(input)) return error('INVALID_JSON');
   const action = input.action;
-  if (!['apply', 'status', 'retry_notice', 'queue', 'decide', 'shop'].includes(action)) return error('INVALID_ACTION');
+  if (!['apply', 'status', 'retry_notice', 'queue', 'decide', 'open_notice', 'shop'].includes(action)) return error('INVALID_ACTION');
   const shopId = typeof input.shop_id === 'string' ? input.shop_id.trim() : '';
   if (!/^[\w-]{1,80}$/.test(shopId)) return error('SHOP_INVALID');
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   try {
-    const isAdmin = action === 'queue' || action === 'decide';
+    const isAdmin = ['queue', 'decide', 'open_notice'].includes(action);
     const dbUrl = Deno.env.get('SUPABASE_URL');
     if (!dbUrl) return error('SUPABASE_URL_MISSING', 503);
     const key = getPrivilegedKey();
@@ -202,7 +207,7 @@ Deno.serve(async req => {
       return reply({ ok: true, shop_name: label?.trim() ?? null });
     }
     if (isAdmin) {
-      const readStaff = () => db.from('users').select('role,status').eq('uid', uid).eq('shop_id', shopId).maybeSingle();
+      const readStaff = () => db.from('users').select('role,status,display_name').eq('uid', uid).eq('shop_id', shopId).maybeSingle();
       let staff = await readStaff();
       if (staff.error) return error('DATABASE_ERROR', 500);
       const canReview = () => staff.data?.status === 'Active' && ['Admin', 'Superadmin', 'Cashier'].includes(staff.data.role);
@@ -220,6 +225,34 @@ Deno.serve(async req => {
       if (grant.error) return error('ADMIN_GRANTS_UNAVAILABLE', 503);
       if (!canReview() && !grant.data) return error('ADMIN_REQUIRED', 403);
       const canReject = legacyAdmin || Boolean(grant.data);
+      if (action === 'open_notice') {
+        const id = typeof input.id === 'string' ? input.id : '';
+        if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return error('INVALID_DECISION');
+        const group = shop.admin_group_id;
+        if (!/^C[0-9a-f]{32}$/i.test(group || '') || !shop.line_oa_token || shop.line_notifications_enabled === false) {
+          return reply({ ok: true, sent: false });
+        }
+        const result = await db.from('membership_applications').select('member_id')
+          .eq('shop_id', shopId).eq('id', id).eq('state', 'Pending').maybeSingle();
+        if (result.error) return error('DATABASE_ERROR', 500);
+        if (!result.data) return reply({ ok: true, sent: false });
+        const bytes = new TextEncoder().encode(JSON.stringify(['membership', id, uid, group]));
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+        digest[6] = (digest[6] & 15) | 64;
+        digest[8] = (digest[8] & 63) | 128;
+        const key = Array.from(digest.slice(0, 16), byte => byte.toString(16).padStart(2, '0')).join('');
+        const retryKey = [key.slice(0, 8), key.slice(8, 12), key.slice(12, 16), key.slice(16, 20), key.slice(20)].join('-');
+        const actor = identity.name || staff.data?.display_name || 'ผู้อนุมัติสมาชิก';
+        const code = formatMemberCode(shopId, result.data.member_id);
+        const response = await fetch('https://api.line.me/v2/bot/message/push', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + shop.line_oa_token, 'Content-Type': 'application/json', 'X-Line-Retry-Key': retryKey },
+          body: JSON.stringify({ to: group, messages: [{ type: 'text', text: actor + ' เปิดตรวจใบสมัครสมาชิก ' + code }] }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok && !(response.status === 409 && response.headers.has('x-line-accepted-request-id'))) return error('LINE_NOTICE_FAILED', 502);
+        return reply({ ok: true, sent: true });
+      }
       if (action === 'queue') {
         const result = await db.from('membership_applications').select('id,member_id,display_name,state,requested_at,decided_at,reason,profile_pic,line_uid')
           .eq('shop_id', shopId).order('requested_at', { ascending: false }).limit(100);
@@ -262,7 +295,7 @@ Deno.serve(async req => {
       .select('id,member_id,state,requested_at,decided_at,line_uid,display_name,profile_pic')
       .eq('shop_id', shopId).eq('line_uid', uid).maybeSingle();
     if (action === 'apply') {
-      const displayName = typeof input.display_name === 'string' ? input.display_name.trim().slice(0, 80) : '';
+      const displayName = identity.name || (typeof input.display_name === 'string' ? input.display_name.trim().slice(0, 80) : '');
       let referralMemberId = null;
       if (typeof input.referral_member_id === 'string' && /^M[0-9]{4,19}$/.test(input.referral_member_id)) {
         const referral = await db.from('users').select('member_id').eq('shop_id', shopId)
@@ -316,7 +349,7 @@ Deno.serve(async req => {
     }
     let delivery;
     if (own.state === 'Pending' && ['apply', 'retry_notice'].includes(input.action)) {
-      delivery = await deliverNotification(db, shop, own, 'submitted', input.action === 'retry_notice');
+      delivery = await deliverNotification(db, shop, { ...own, display_name: identity.name || own.display_name }, 'submitted', input.action === 'retry_notice');
     }
     if (own.state === 'Approved' && input.action === 'status' && shop.shop_id !== 'SHOP_000') {
       const pending = await db.from('membership_notification_outbox').select('sent_at')
