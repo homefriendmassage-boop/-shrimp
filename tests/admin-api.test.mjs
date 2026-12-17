@@ -403,6 +403,8 @@ test('MC can read shop round status and finalize via the existing settlement RPC
   const calls = [];
   const { handler, queries } = setup({ role: 'MC', rpc: async (name, args) => {
     calls.push([name, args]);
+    if (name === 'open_staff_round') return { data: { code: 'OPENED', round_id: 'R-1' } };
+    if (name === 'close_round_with_coverage') return { data: { code: 'RESERVED', shortfall: 0 } };
     return { data: name === 'place_guest_cash_table_bet' ? { code: 'PLACED', bet_id: args.p_id } : 'ENDED' };
   } });
   const send = async payload => {
@@ -414,8 +416,6 @@ test('MC can read shop round status and finalize via the existing settlement RPC
   assert.ok(queries.at(-1).calls.some(call => call.join(':') === 'eq:shop_id:SHOP_005'));
   const round = { round_id: 'R-1', weight: 22 };
   for (const payload of [
-    { action: 'round_open' },
-    { action: 'round_close_with_coverage', ...round },
     { action: 'round_finalize_balanced', ...round },
     { action: 'query', table: 'tables', operation: 'update', values: { cash_limit: 10000 } },
     { action: 'table_correct_bet' },
@@ -435,6 +435,10 @@ test('MC can read shop round status and finalize via the existing settlement RPC
     bet_id: betId, bet_type: 'คู่', amount: '10000' })).status, 200);
   assert.equal(calls.at(-1)[0], 'place_guest_cash_table_bet');
   assert.equal(calls.at(-1)[1].p_amount, '10000');
+  assert.equal((await send({ action: 'round_open' })).status, 200);
+  assert.deepEqual(calls.at(-1), ['open_staff_round', { p_shop: 'SHOP_005' }]);
+  assert.equal((await send({ action: 'round_close_with_coverage', round_id: 'R-1' })).status, 200);
+  assert.deepEqual(calls.at(-1), ['close_round_with_coverage', { p_shop: 'SHOP_005', p_round: 'R-1' }]);
   const inactive = setup({ role: 'MC', active: false });
   assert.equal((await inactive.handler(request({ action: 'round_finalize', ...round }))).status, 403);
 });
