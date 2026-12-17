@@ -504,8 +504,11 @@
           <div class="form-group"><label>อัตราค่าน้ำทั่วไป (เช่น 0.05 คือ 5%)</label><input type="number" step="0.01" id="settingWaterMargin" class="form-control"></div>
           <div class="form-group" id="settingWithdrawalFee">ค่าธรรมเนียมถอน Wallet เงินสด ฿0 · ค่าบริการถอนโบนัส 10%</div>
           <div class="form-group"><label>เปอร์เซ็นต์ค่าคอมมิชชั่น</label><input type="number" step="0.001" id="settingCommRate" class="form-control"></div>
-          <div class="form-group"><label>ยอดแทงขั้นต่ำ (บาท)</label><input type="number" id="settingMinBet" min="100" class="form-control"></div>
-          <div class="form-group"><label>ยอดแทงสูงสุด (บาท)</label><input type="number" id="settingMaxBet" class="form-control"></div>
+          <div class="form-group"><label>ยอดแทงออนไลน์ขั้นต่ำ (บาท)</label><input type="number" id="settingMinBet" min="100" class="form-control"></div>
+          <div class="form-group"><label>ยอดแทงออนไลน์สูงสุด (บาท)</label><input type="number" id="settingMaxBet" class="form-control"></div>
+          <div class="form-group"><label for="settingTableMinBet">ยอดต่อบิลโต๊ะขั้นต่ำ (บาท)</label><input type="number" id="settingTableMinBet" min="100" class="form-control"></div>
+          <div class="form-group"><label for="settingTableMaxBet">ยอดต่อบิลโต๊ะสูงสุด (บาท)</label><input type="number" id="settingTableMaxBet" min="100" max="999999999" class="form-control"></div>
+          <p>เว้นว่างทั้งสองช่องเพื่อใช้ลิมิตออนไลน์ วงเงินสดของแต่ละโต๊ะตั้งแยกได้ในผังโต๊ะ</p>
           <button class="btn btn-blue" id="btnSaveSetting" style="width: 100%;" onclick="saveSettings()"><i class="fa-solid fa-floppy-disk"></i> บันทึกการตั้งค่า</button>
         </div>
       </div>
@@ -1137,6 +1140,8 @@
             }
             document.querySelector('.admin-stats-grid').classList.add('hidden');
             document.getElementById('cardRoundControl').querySelector('.card-title').textContent = 'สถานะรอบชั่งกุ้ง';
+            document.getElementById('txtNewTable').parentElement.classList.add('hidden');
+            document.querySelector('button[onclick="createTableRange(this)"]').classList.add('hidden');
             switchAdminTab('control');
             void fetchAdminDashboard();
             setInterval(fetchAdminDashboard, 3000);
@@ -1324,13 +1329,13 @@
     }
 
     function canOpenTableWorkspace() {
-        return ['Admin', 'Superadmin', 'Cashier', 'Operator'].includes(currentUserRole);
+        return ['Admin', 'Superadmin', 'Cashier', 'Operator', 'MC'].includes(currentUserRole);
     }
 
     function switchAdminTab(tab) {
         if (document.getElementById('adminTabs').style.display !== 'flex') return;
         if (['Cashier','Operator'].includes(currentUserRole)) tab = 'tables';
-        if (currentUserRole === 'MC') tab = 'control';
+        if (currentUserRole === 'MC' && tab !== 'tables') tab = 'control';
         if (tab === 'tables' && !canOpenTableWorkspace()) tab = 'control';
         const showTables = tab === 'tables';
         document.body.classList.toggle('table-workspace', showTables);
@@ -1350,6 +1355,7 @@
         if (showTables) {
             if (currentUserRole === 'Cashier') document.getElementById('adminContentView').classList.remove('hidden');
             renderTableGrid();
+            if (currentUserRole === 'MC') void loadTableList().catch(() => {});
             if (canCorrectCashBets() && !cashRoundListLoaded && !cashRoundListLoading) void openCashRoundSummary();
         } else if (tab === 'control') {
             document.getElementById('tabControl').classList.add('active');
@@ -2408,12 +2414,16 @@
               document.getElementById('resolverStatusMsg').style.display = 'none';
           }
 
-          if (currentUserRole === 'MC') return;
+          if (currentUserRole === 'MC' && !document.body.classList.contains('table-workspace')) return;
           const { data: bets } = await _supabase.from('bets').select('*').eq('shop_id', currentShopId).eq('round_id', r.round_id).neq('status', 'Cancelled').order('bet_id', { ascending: false });
           if (request !== dashboardRequest) return;
           tableRound = { id: r.round_id, status: r.status, betsComplete: Array.isArray(bets) && bets.length < 1000,
             locked: r.settlement_weight != null || (bets || []).some(b => ['Win','Lose'].includes(b.status)), bets: (bets || []).filter(b => b.play_mode === 'table') };
           renderTableGrid();
+          if (currentUserRole === 'MC') {
+            void loadTableList().catch(() => {});
+            return;
+          }
           if (canCorrectCashBets() && r.status === 'Ended' && cashRoundNewestId !== r.round_id
             && !cashRoundListLoading && document.body.classList.contains('table-workspace')) {
             void openCashRoundSummary(r);
@@ -2975,7 +2985,7 @@
       ROUND_STILL_OPEN: 'รอบนี้ยังเปิดรับลูกค้าอยู่',
       ROUND_LOCKED: 'รอบนี้เริ่มตัดผลแล้วหรือเป็นรอบเก่า กรุณาโหลดรอบล่าสุด',
       BET_CHANGED: 'บิลนี้มีการเปลี่ยนแปลง กรุณาตรวจยอดล่าสุด',
-      BET_LIMIT: 'ยอดเกินช่วงขั้นต่ำหรือสูงสุดของร้าน',
+      BET_LIMIT: 'ยอดเกินช่วงขั้นต่ำหรือสูงสุดต่อบิลโต๊ะ',
       BET_INVALID: 'กรุณาตรวจยอดและเหตุผล',
       BET_MINIMUM: 'ยอดแทงขั้นต่ำ 100 บาท',
       BET_WHOLE_HUNDREDS: 'ยอดแทงต้องเป็นจำนวนเต็มร้อย เช่น 100, 200 หรือ 1,100 บาท',
@@ -3056,7 +3066,9 @@
             bet ? { bet_id: bet, bet_type: expectedSide, amount: expectedAmount } : null);
         }
       } catch (error) {
-        alert(tableBetErrors[error.message] || guestErrors[error.message] || 'ยังยืนยันผลการบันทึกบิลไม่ได้');
+        if (error.message === 'BET_LIMIT' && error.details?.min != null && error.details?.max != null) {
+          alert('ยอดต่อบิลโต๊ะต้องอยู่ระหว่าง ' + tableMoney(error.details.min) + ' ถึง ' + tableMoney(error.details.max));
+        } else alert(tableBetErrors[error.message] || guestErrors[error.message] || 'ยังยืนยันผลการบันทึกบิลไม่ได้');
       } finally { button.disabled = false; }
     });
 
@@ -3202,6 +3214,7 @@
         item.setAttribute('aria-pressed', String(selectedGuestBill === child.table_no));
         list.append(item);
       }
+      if (currentUserRole === 'MC') return;
       const tools = group();
       const request = details => _supabase.tableGuest({ table_no: physical.table_no, ...details });
       const canManageGuests = currentUserRole !== 'Operator';
@@ -3520,6 +3533,12 @@
       document.getElementById('selectedTableEvenTotal').textContent = tableMoney(sideTotals['คู่'] / 100);
       document.getElementById('selectedTableOddTotal').textContent = tableMoney(sideTotals['คี่'] / 100);
       actions.replaceChildren();
+      if (currentUserRole === 'MC') {
+        if (physical?.is_open && desk.is_open && !desk.is_hidden && desk.cash_limit != null && isRoundOpen && !priorDebt) {
+          actions.append(button('ลงยอดให้โต๊ะ', () => openTableBetForm(desk, 'normal'), 'btn-blue'));
+        }
+        return;
+      }
       const update = async values => {
         await _supabase.from('tables').update(values).eq('shop_id', currentShopId).eq('table_no', desk.table_no);
         await loadTableList();
@@ -3725,6 +3744,8 @@
         document.getElementById('settingCommRate').value = settings?.comm_rate ?? 0.01;
         document.getElementById('settingMinBet').value = settings?.min_bet ?? 100;
         document.getElementById('settingMaxBet').value = settings?.max_bet ?? 5000;
+        document.getElementById('settingTableMinBet').value = settings?.table_min_bet ?? '';
+        document.getElementById('settingTableMaxBet').value = settings?.table_max_bet ?? '';
       } catch (error) {
         showAdminApiError(error.message);
       }
@@ -3733,13 +3754,21 @@
       const minBet = Number(document.getElementById('settingMinBet').value);
       const maxBet = Number(document.getElementById('settingMaxBet').value);
       if (minBet < 100 || maxBet < minBet) return alert('ยอดเล่นขั้นต่ำต้องอย่างน้อย 100 บาท และยอดสูงสุดต้องไม่น้อยกว่ายอดขั้นต่ำ');
+      const minInput = document.getElementById('settingTableMinBet').value;
+      const maxInput = document.getElementById('settingTableMaxBet').value;
+      const tableMin = minInput === '' ? null : Number(minInput);
+      const tableMax = maxInput === '' ? null : Number(maxInput);
+      if ((tableMin !== null || tableMax !== null) &&
+          (!Number.isFinite(tableMin) || !Number.isFinite(tableMax) || tableMin < 100 || tableMax < tableMin || tableMax > 999999999)) {
+        return alert('กรอกขั้นต่ำและสูงสุดต่อบิลโต๊ะให้ครบ ขั้นต่ำตั้งแต่ 100 บาท และสูงสุดต้องไม่น้อยกว่าขั้นต่ำ');
+      }
       try {
         const { data: saved } = await _supabase.from('system_settings').update({
           water_margin: parseFloat(document.getElementById('settingWaterMargin').value),
           round_duration: parseInt(document.getElementById('settingRoundDuration').value, 10),
           comm_rate: parseFloat(document.getElementById('settingCommRate').value),
           min_bet: minBet,
-          max_bet: maxBet
+          max_bet: maxBet, table_min_bet: tableMin, table_max_bet: tableMax
         }).eq('shop_id', currentShopId).select('id');
         if (!saved?.length) return alert('ยังไม่มีแถวตั้งค่าของร้านนี้ในฐานข้อมูล กรุณาเพิ่มแถวตั้งค่าร้านก่อนบันทึก');
         alert('บันทึกการตั้งค่าสำเร็จ');

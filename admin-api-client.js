@@ -16,7 +16,11 @@ function createAdminApiClient(config, getShopId) {
       throw new Error(error?.name === 'TimeoutError' ? 'ADMIN_API_TIMEOUT' : 'ADMIN_API_UNAVAILABLE');
     }
     const result = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(result?.code || 'ADMIN_API_HTTP_' + response.status);
+    if (!response.ok) {
+      const error = new Error(result?.code || 'ADMIN_API_HTTP_' + response.status);
+      if (result?.code === 'BET_LIMIT') error.details = { min: result.min, max: result.max };
+      throw error;
+    }
     if (result?.ok !== true) throw new Error(result?.code || 'ADMIN_API_RESPONSE_INVALID');
     return result;
   }
