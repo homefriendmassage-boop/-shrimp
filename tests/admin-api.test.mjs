@@ -291,9 +291,15 @@ test('transient failures retry reads but never replay a write', async () => {
   const client = context.createAdminApiClient({ SUPABASE_URL: 'https://example.supabase.co' }, () => 'SHOP_005');
   assert.deepEqual((await client.from('rounds').select()).data, ['recovered']);
   assert.equal(calls, 2);
-  context.fetch = async () => { calls++; return new Response('<html>Temporary error</html>'); };
-  await assert.rejects(client.approveWalletDeposit(30), /ADMIN_API_RESPONSE_INVALID/);
-  assert.equal(calls, 3);
+  context.fetch = async () => {
+    if (++calls === 3) throw new DOMException('Timed out', 'TimeoutError');
+    return new Response(JSON.stringify({ ok: true, staff: { role: 'Cashier' } }));
+  };
+  assert.equal((await client.access()).staff.role, 'Cashier');
+  assert.equal(calls, 4);
+  context.fetch = async () => { calls++; throw new DOMException('Timed out', 'TimeoutError'); };
+  await assert.rejects(client.approveWalletDeposit(30), /ADMIN_API_TIMEOUT/);
+  assert.equal(calls, 5);
 });
 
 test('patched HTML retains original controls and uses the new access check', () => {

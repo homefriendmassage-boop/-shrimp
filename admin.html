@@ -6,7 +6,7 @@
   <title>Admin Panel - บ่อตกกุ้ง</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="admin-api-client.js?v=table-history"></script>
+  <script src="admin-api-client.js?v=admin-access-retry"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -1228,6 +1228,10 @@
         for (const id of ['adminContentView', 'tableContentView', 'reportContentView', 'pendingContentView']) document.getElementById(id).classList.add('hidden');
         document.getElementById('accessDeniedView').classList.remove('hidden');
         document.getElementById('opProfile').textContent = 'ยังไม่ผ่านการตรวจสิทธิ์ Admin';
+        if (error.message === 'ADMIN_API_TIMEOUT') {
+          document.getElementById('adminAccessHeading').textContent = 'ตรวจสิทธิ์พนักงานไม่สำเร็จ';
+          document.getElementById('adminAccessMessage').textContent = 'ระบบตรวจสิทธิ์ตอบกลับช้า กรุณารีเฟรชหน้าเพื่อเข้าสู่ระบบอีกครั้ง';
+        }
         if (error.message !== 'LINE_AUTH_INVALID') showAdminApiError(error.message);
         return error.message;
       }

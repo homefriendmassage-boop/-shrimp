@@ -31,7 +31,8 @@ function createAdminApiClient(config, getShopId) {
     try {
       return await send(payload, endpoint, token, shopId);
     } catch (error) {
-      if (payload.action !== 'query' || payload.operation !== 'select' || !transientCodes.has(error.message)) throw error;
+      const canRetry = payload.action === 'access' || (payload.action === 'query' && payload.operation === 'select');
+      if (!canRetry || !transientCodes.has(error.message)) throw error;
       await new Promise(resolve => setTimeout(resolve, 350));
       return send(payload, endpoint, token, shopId);
     }
