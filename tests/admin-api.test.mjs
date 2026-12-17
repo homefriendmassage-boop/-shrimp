@@ -640,9 +640,9 @@ test('only verified cashier or admin can correct cash-table bills in their own s
   assert.equal((await handler('Cashier')(request({ ...payload, reason: '  ' }))).status, 400);
   assert.equal((await handler('Cashier')(request({ action: 'player_state' }))).status, 403);
   assert.equal((await handler('Cashier')(request({ action: 'wallet_approve_withdrawal' }))).status, 403);
-  for (const amount of ['90','110','1050','100.50','10010']) {
+  for (const amount of ['0','100.50']) {
     const rejected = await handler('Cashier')(request({ ...payload, amount }));
-    assert.equal((await rejected.json()).code, 'BET_WHOLE_HUNDREDS');
+    assert.equal((await rejected.json()).code, 'BET_INVALID');
   }
   assert.equal(calls.length, 0);
   for (const role of ['Cashier','Admin','Superadmin']) {

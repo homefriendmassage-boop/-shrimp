@@ -27,7 +27,7 @@ const identity = { users: ['uid', 'member_id'], tables: ['table_no'], rounds: ['
 const fail = (code, status = 400) => { throw Object.assign(new Error(code), { status }); };
 const includes = (words, key) => words.split(' ').includes(key);
 const primitive = value => typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) || typeof value === 'boolean';
-const wholeHundredBet = value => Number(value) >= 100 && Number(value) % 100 === 0;
+const wholeBahtBet = value => Number(value) >= 1 && Number.isInteger(Number(value));
 
 
 function lineProfilePicture(value) {
@@ -1346,7 +1346,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           if (typeof input.round_id !== 'string' || !input.round_id || input.round_id.length > 100 ||
             typeof input.amount !== 'string' || !/^\d{1,9}(?:\.\d{1,2})?$/.test(input.amount) ||
             !['คู่', 'คี่'].includes(input.bet_type)) fail('BET_INVALID');
-          if (!wholeHundredBet(input.amount)) fail('BET_WHOLE_HUNDREDS');
+          if (!wholeBahtBet(input.amount)) fail('BET_INVALID');
           const params = {
             p_shop: shopId, p_uid: claims.sub, p_round: input.round_id, p_id: id, p_type: input.bet_type, p_amount: input.amount,
           };
@@ -1359,7 +1359,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           const result = table === undefined
             ? await db.rpc('place_player_private_bet', params)
             : await db.rpc('place_guest_cash_table_bet', { ...params, p_table: table, p_day: input.table_day, p_staff: false, p_generation: generation });
-          if (['BET_MINIMUM','BET_WHOLE_HUNDREDS','PLAN_TABLES_REQUIRED'].includes(result.error?.message)) fail(result.error.message, 409);
+          if (['BET_INVALID','BET_MINIMUM','BET_WHOLE_HUNDREDS','PLAN_TABLES_REQUIRED'].includes(result.error?.message)) fail(result.error.message, 409);
           if (result.error) fail('BET_UNAVAILABLE', 500);
           if (result.data?.code === 'BET_LIMIT') return reply({ ok: false, ...result.data }, 409);
           if (result.data?.code !== 'PLACED') fail(result.data?.code || 'BET_UNAVAILABLE', 409);
@@ -1573,7 +1573,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             typeof reason !== 'string' || !reason.trim() || reason.trim().length > 300 ||
             (operation !== 'remove' && (!validSide(side) || !validAmount(amount))) ||
             (operation !== 'add' && (!validSide(expected_side) || !validAmount(expected_amount)))) fail('BET_INVALID');
-        if (['add','edit'].includes(operation) && !wholeHundredBet(amount)) fail('BET_WHOLE_HUNDREDS');
+        if (['add','edit'].includes(operation) && !wholeBahtBet(amount)) fail('BET_INVALID');
         const result = await db.rpc('correct_cash_table_bet', {
           p_shop: shopId, p_actor: claims.sub, p_round: round_id, p_table: table_no, p_request: request_id,
           p_bet: bet_id, p_operation: operation, p_reason: reason.trim(),
@@ -1754,12 +1754,12 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             typeof input.round_id !== 'string' || !input.round_id || input.round_id.length > 100 ||
             !shopInviteIdPattern.test(input.bet_id) || !['คู่','คี่'].includes(input.bet_type) ||
             typeof input.amount !== 'string' || !/^\d{1,9}(?:\.\d{1,2})?$/.test(input.amount)) fail('BET_INVALID');
-        if (!wholeHundredBet(input.amount)) fail('BET_WHOLE_HUNDREDS');
+        if (!wholeBahtBet(input.amount)) fail('BET_INVALID');
         const result = await db.rpc('place_guest_cash_table_bet', {
           p_generation: null, p_shop: shopId, p_uid: claims.sub, p_round: input.round_id, p_id: input.bet_id, p_type: input.bet_type,
           p_amount: input.amount, p_table: input.table_no, p_day: tableDay(), p_staff: true,
         });
-        if (['BET_MINIMUM','BET_WHOLE_HUNDREDS','PLAN_TABLES_REQUIRED'].includes(result.error?.message)) fail(result.error.message, 409);
+        if (['BET_INVALID','BET_MINIMUM','BET_WHOLE_HUNDREDS','PLAN_TABLES_REQUIRED'].includes(result.error?.message)) fail(result.error.message, 409);
         if (result.error) fail('BET_UNAVAILABLE', 500);
         if (result.data?.code === 'BET_LIMIT') return reply({ ok: false, ...result.data }, 409);
         if (result.data?.code !== 'PLACED') fail(result.data?.code || 'BET_UNAVAILABLE', 409);

@@ -522,10 +522,10 @@
           <div class="form-group"><label>อัตราค่าน้ำทั่วไป (เช่น 0.05 คือ 5%)</label><input type="number" step="0.01" id="settingWaterMargin" class="form-control"></div>
           <div class="form-group" id="settingWithdrawalFee">ค่าธรรมเนียมถอน Wallet เงินสด ฿0 · ค่าบริการถอนโบนัส 10%</div>
           <div class="form-group"><label>เปอร์เซ็นต์ค่าคอมมิชชั่น</label><input type="number" step="0.001" id="settingCommRate" class="form-control"></div>
-          <div class="form-group"><label>ยอดแทงออนไลน์ขั้นต่ำ (บาท)</label><input type="number" id="settingMinBet" min="100" class="form-control"></div>
+          <div class="form-group"><label>ยอดแทงออนไลน์ขั้นต่ำ (บาท)</label><input type="number" id="settingMinBet" min="1" class="form-control"></div>
           <div class="form-group"><label>ยอดแทงออนไลน์สูงสุด (บาท)</label><input type="number" id="settingMaxBet" class="form-control"></div>
-          <div class="form-group"><label for="settingTableMinBet">ยอดต่อบิลโต๊ะขั้นต่ำ (บาท)</label><input type="number" id="settingTableMinBet" min="100" class="form-control"></div>
-          <div class="form-group"><label for="settingTableMaxBet">ยอดต่อบิลโต๊ะสูงสุด (บาท)</label><input type="number" id="settingTableMaxBet" min="100" max="999999999" class="form-control"></div>
+          <div class="form-group"><label for="settingTableMinBet">ยอดต่อบิลโต๊ะขั้นต่ำ (บาท)</label><input type="number" id="settingTableMinBet" min="1" class="form-control"></div>
+          <div class="form-group"><label for="settingTableMaxBet">ยอดต่อบิลโต๊ะสูงสุด (บาท)</label><input type="number" id="settingTableMaxBet" min="1" max="999999999" class="form-control"></div>
           <p>เว้นว่างทั้งสองช่องเพื่อใช้ลิมิตออนไลน์ วงเงินสดของแต่ละโต๊ะตั้งแยกได้ในผังโต๊ะ</p>
           <button class="btn btn-blue" id="btnSaveSetting" style="width: 100%;" onclick="saveSettings()"><i class="fa-solid fa-floppy-disk"></i> บันทึกการตั้งค่า</button>
         </div>
@@ -599,7 +599,7 @@
                 <label><input type="radio" name="side" value="คู่" required><span>คู่</span></label>
                 <label><input type="radio" name="side" value="คี่" required><span>คี่</span></label>
               </fieldset>
-              <label>ยอดลงโต๊ะ <input name="amount" type="number" min="100" step="100" inputmode="numeric" placeholder="เพิ่มทีละ 100 บาท" class="form-control" required></label>
+              <label>ยอดลงโต๊ะ <input name="amount" type="number" min="1" step="1" inputmode="numeric" placeholder="ระบุยอดเป็นบาท" class="form-control" required></label>
               <button type="submit" class="btn btn-blue">บันทึกบิล</button>
               <button type="button" class="btn btn-outline" onclick="this.form.classList.add('hidden')">ปิด</button>
             </form>
@@ -3006,7 +3006,7 @@
       BET_CHANGED: 'บิลนี้มีการเปลี่ยนแปลง กรุณาตรวจยอดล่าสุด',
       BET_LIMIT: 'ยอดเกินช่วงขั้นต่ำหรือสูงสุดต่อบิลโต๊ะ',
       BET_INVALID: 'กรุณาตรวจยอดและเหตุผล',
-      BET_MINIMUM: 'ยอดแทงขั้นต่ำ 100 บาท',
+      BET_MINIMUM: 'ยอดต่ำกว่าขั้นต่ำต่อบิล',
       BET_WHOLE_HUNDREDS: 'ยอดแทงต้องเป็นจำนวนเต็มร้อย เช่น 100, 200 หรือ 1,100 บาท',
       BET_REMOVE_REASON_REQUIRED: 'กรุณาระบุเหตุผลในการลบยอด ไม่เกิน 300 ตัวอักษร',
       TABLE_CLOSED: 'โต๊ะนี้ปิดหรือซ่อนอยู่',
@@ -3066,8 +3066,8 @@
       try {
         const { table, round, mode, bet, expectedSide, expectedAmount } = form.dataset;
         const amount = form.elements.amount.value;
-        if (!/^\d{1,9}$/.test(amount) || Number(amount) < 100 || Number(amount) % 100 !== 0) {
-          throw new Error('BET_WHOLE_HUNDREDS');
+        if (!/^\d{1,9}$/.test(amount) || Number(amount) < 1) {
+          throw new Error('BET_INVALID');
         }
         const side = form.elements.side.value;
         if (!['คู่','คี่'].includes(side)) throw new Error('BET_SIDE_REQUIRED');
@@ -3772,14 +3772,14 @@
     async function saveSettings() {
       const minBet = Number(document.getElementById('settingMinBet').value);
       const maxBet = Number(document.getElementById('settingMaxBet').value);
-      if (minBet < 100 || maxBet < minBet) return alert('ยอดเล่นขั้นต่ำต้องอย่างน้อย 100 บาท และยอดสูงสุดต้องไม่น้อยกว่ายอดขั้นต่ำ');
+      if (!Number.isInteger(minBet) || !Number.isInteger(maxBet) || minBet < 1 || maxBet < minBet) return alert('กรอกขั้นต่ำและสูงสุดออนไลน์เป็นจำนวนเต็มบาท โดยสูงสุดต้องไม่น้อยกว่าขั้นต่ำ');
       const minInput = document.getElementById('settingTableMinBet').value;
       const maxInput = document.getElementById('settingTableMaxBet').value;
       const tableMin = minInput === '' ? null : Number(minInput);
       const tableMax = maxInput === '' ? null : Number(maxInput);
       if ((tableMin !== null || tableMax !== null) &&
-          (!Number.isFinite(tableMin) || !Number.isFinite(tableMax) || tableMin < 100 || tableMax < tableMin || tableMax > 999999999)) {
-        return alert('กรอกขั้นต่ำและสูงสุดต่อบิลโต๊ะให้ครบ ขั้นต่ำตั้งแต่ 100 บาท และสูงสุดต้องไม่น้อยกว่าขั้นต่ำ');
+          (!Number.isInteger(tableMin) || !Number.isInteger(tableMax) || tableMin < 1 || tableMax < tableMin || tableMax > 999999999)) {
+        return alert('กรอกขั้นต่ำและสูงสุดต่อบิลโต๊ะเป็นจำนวนเต็มบาท โดยสูงสุดต้องไม่น้อยกว่าขั้นต่ำ');
       }
       try {
         const { data: saved } = await _supabase.from('system_settings').update({
