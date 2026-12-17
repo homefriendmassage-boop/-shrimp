@@ -268,8 +268,7 @@
       .mc-workspace.table-workspace .container { width:100%; max-width:none; padding:8px 12px; }
       .mc-workspace.table-workspace .header { margin-bottom:6px; padding-bottom:6px; }
       .mc-workspace.table-workspace #adminTabs { margin-bottom:8px !important; }
-      .mc-workspace.table-workspace .admin-shortcuts,
-      .mc-workspace.table-workspace #cardTableManage > details { display:none; }
+      .mc-workspace.table-workspace .admin-shortcuts { display:none; }
       .mc-workspace.table-workspace #cardTableManage { padding:10px; }
       .mc-workspace.table-workspace #tableWorkspace {
         grid-template-columns:minmax(0,1fr) minmax(300px,28%);
@@ -1159,8 +1158,6 @@
             }
             document.querySelector('.admin-stats-grid').classList.add('hidden');
             document.getElementById('cardRoundControl').querySelector('.card-title').textContent = 'สถานะรอบชั่งกุ้ง';
-            document.getElementById('txtNewTable').parentElement.classList.add('hidden');
-            document.querySelector('button[onclick="createTableRange(this)"]').classList.add('hidden');
             switchAdminTab('control');
             void fetchAdminDashboard();
             setInterval(fetchAdminDashboard, 3000);
@@ -1358,7 +1355,7 @@
         if (tab === 'tables' && !canOpenTableWorkspace()) tab = 'control';
         const showTables = tab === 'tables';
         document.body.classList.toggle('table-workspace', showTables);
-        document.getElementById('cashierCashSummary').classList.toggle('hidden', !showTables || !canCorrectCashBets());
+        document.getElementById('cashierCashSummary').classList.toggle('hidden', !showTables || !canSettleCashTables());
         const tablesTab = document.getElementById('tabTables');
         tablesTab.classList.toggle('active', showTables);
         tablesTab.setAttribute('aria-pressed', String(showTables));
@@ -1375,7 +1372,7 @@
             if (currentUserRole === 'Cashier') document.getElementById('adminContentView').classList.remove('hidden');
             renderTableGrid();
             if (currentUserRole === 'MC') void loadTableList().catch(() => {});
-            if (canCorrectCashBets() && !cashRoundListLoaded && !cashRoundListLoading) void openCashRoundSummary();
+            if (canSettleCashTables() && !cashRoundListLoaded && !cashRoundListLoading) void openCashRoundSummary();
         } else if (tab === 'control') {
             document.getElementById('tabControl').classList.add('active');
             document.getElementById('adminContentView').classList.remove('hidden');
@@ -2367,7 +2364,7 @@
             el.style.color = "var(--red-main)"; 
             isRoundOpen = false;
             targetEndTimeMs = 0;
-            if (canCorrectCashBets() && tableRound?.status === 'Open' && autoCloseAttemptedRound !== tableRound.id) {
+            if (canSettleCashTables() && tableRound?.status === 'Open' && autoCloseAttemptedRound !== tableRound.id) {
               autoCloseAttemptedRound = tableRound.id;
               void prepareCloseBetting();
             } else renderTableGrid();
@@ -2411,7 +2408,7 @@
           else if (r.status === 'Open' || r.status === 'Closed') { 
               badge.innerHTML = `● ปิดรับแทง`; badge.style.color = "var(--red-main)"; badge.style.background = "rgba(239,68,68,0.2)"; 
               isRoundOpen = false;
-              if (r.status !== 'Open' || !canCorrectCashBets() || autoCloseAttemptedRound === r.round_id) {
+              if (r.status !== 'Open' || !canSettleCashTables() || autoCloseAttemptedRound === r.round_id) {
                   targetEndTimeMs = 0;
               }
               
@@ -2995,7 +2992,8 @@
 
     let staffCashBetRetry = null;
     let correctionRetry = null;
-    const canCorrectCashBets = () => ['Admin','Superadmin','Cashier'].includes(currentUserRole);
+    const canSettleCashTables = () => ['Admin','Superadmin','Cashier'].includes(currentUserRole);
+    const canCorrectCashBets = () => canSettleCashTables() || currentUserRole === 'MC';
     const canCorrectTableRound = () => canCorrectCashBets() && tableRound && !tableRound.locked &&
       !isRoundOpen && ['Open','Closed'].includes(tableRound.status);
     const tableBetErrors = {
@@ -3107,7 +3105,7 @@
     retryCashRoundSummary.addEventListener('click', () => void cashRoundRetry());
 
     async function openCashRoundSummary(finalizedRound) {
-      if (!canCorrectCashBets()) return;
+      if (!canSettleCashTables()) return;
       const request = ++cashRoundSummaryRequest;
       cashRoundSelect.replaceChildren();
       cashRoundSelect.disabled = true;
@@ -3233,7 +3231,6 @@
         item.setAttribute('aria-pressed', String(selectedGuestBill === child.table_no));
         list.append(item);
       }
-      if (currentUserRole === 'MC') return;
       const tools = group();
       const request = details => _supabase.tableGuest({ table_no: physical.table_no, ...details });
       const canManageGuests = currentUserRole !== 'Operator';
@@ -3354,7 +3351,7 @@
       const bills = document.getElementById('selectedTableBills');
       const billDetails = document.getElementById('selectedTableBillDetails');
       const billTitle = document.getElementById('selectedTableBillTitle');
-      const owner = ['Admin','Superadmin'].includes(currentUserRole);
+      const owner = ['Admin','Superadmin','MC'].includes(currentUserRole);
       const status = document.getElementById('selectedTableStatus');
       const pending = new Map();
       for (const bet of tableRound?.bets ?? []) {
@@ -3552,12 +3549,6 @@
       document.getElementById('selectedTableEvenTotal').textContent = tableMoney(sideTotals['คู่'] / 100);
       document.getElementById('selectedTableOddTotal').textContent = tableMoney(sideTotals['คี่'] / 100);
       actions.replaceChildren();
-      if (currentUserRole === 'MC') {
-        if (physical?.is_open && desk.is_open && !desk.is_hidden && desk.cash_limit != null && isRoundOpen && !priorDebt) {
-          actions.append(button('ลงยอดให้โต๊ะ', () => openTableBetForm(desk, 'normal'), 'btn-blue'));
-        }
-        return;
-      }
       const update = async values => {
         await _supabase.from('tables').update(values).eq('shop_id', currentShopId).eq('table_no', desk.table_no);
         await loadTableList();
@@ -3583,7 +3574,7 @@
         }
       }
       const settlement = settlementState(desk);
-      if (settlement) {
+      if (settlement && currentUserRole !== 'MC') {
         actions.append(button((balance < 0 ? 'รับยอด ลูกค้า ' : 'จ่าย ลูกค้า ') + tableMoney(Math.abs(balance)), async () => {
           const amount = prompt(balance < 0 ? 'จำนวนเงินสดที่รับจริง' : 'จำนวนเงินสดที่จ่ายจริง', Math.abs(balance).toFixed(2));
           if (amount === null || !/^\d{1,9}(?:\.\d{1,2})?$/.test(amount.trim()) || Number(amount) <= 0) return;

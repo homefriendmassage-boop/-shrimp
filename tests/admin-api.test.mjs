@@ -417,8 +417,10 @@ test('MC can read shop round status and finalize via the existing settlement RPC
   const round = { round_id: 'R-1', weight: 22 };
   for (const payload of [
     { action: 'round_finalize_balanced', ...round },
-    { action: 'query', table: 'tables', operation: 'update', values: { cash_limit: 10000 } },
-    { action: 'table_correct_bet' },
+    { action: 'query', table: 'tables', operation: 'update', values: { credit: 10000 },
+      filters: [{ op: 'eq', column: 'table_no', value: '1' }] },
+    { action: 'table_cash_payment', table_no: '1', type: 'deposit' },
+    { action: 'table_cash_payment', table_no: '1', type: 'withdraw' },
     { action: 'query', table: 'users' },
     { action: 'query', table: 'rounds', operation: 'update', values: { status: 'Closed' } }
   ]) {
@@ -430,6 +432,11 @@ test('MC can read shop round status and finalize via the existing settlement RPC
   assert.equal((await send({ action: 'query', table: 'bets' })).status, 200);
   assert.ok(queries.at(-1).calls.some(call => call.join(':') === 'eq:cash_table:true'));
   assert.equal((await send({ action: 'query', table: 'tables' })).status, 200);
+  assert.equal((await send({ action: 'query', table: 'tables', operation: 'insert',
+    values: { table_no: '1', credit: 0 } })).status, 200);
+  assert.equal((await send({ action: 'query', table: 'tables', operation: 'update',
+    values: { table_name: 'โต๊ะ 1', cash_limit: 10000 },
+    filters: [{ op: 'eq', column: 'table_no', value: '1' }] })).status, 200);
   const betId = '36baba56-4c79-454c-bfb0-dfb9a5254534';
   assert.equal((await send({ action: 'table_cash_bet', table_no: '1', round_id: 'R-1',
     bet_id: betId, bet_type: 'คู่', amount: '10000' })).status, 200);
