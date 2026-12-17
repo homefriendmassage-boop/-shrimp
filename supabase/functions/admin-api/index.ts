@@ -1452,7 +1452,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       const shop = await db.from('shops').select('shop_id,status,partner_group_id,partner_group_name').eq('shop_id', shopId).maybeSingle();
       if (shop.error) fail('DATABASE_ERROR', 500);
       if (!shop.data || String(shop.data.status).toLowerCase() !== 'active') fail('SHOP_NOT_AVAILABLE', 403);
-      if (staff.data.role === 'MC' && !['access','query','round_finalize','table_cash_bet'].includes(input.action)) {
+      if (staff.data.role === 'MC' && !['access','query','round_finalize','table_cash_bet','round_open','round_close_with_coverage'].includes(input.action)) {
         fail('ADMIN_REQUIRED', 403);
       }
       if (staff.data.role === 'Operator' && !['access','query','table_qr','table_guest_manage','table_cash_payment','table_cash_bet'].includes(input.action)) {
@@ -1593,7 +1593,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true, round_id: opened.data.round_id });
       }
       if (input.action === 'round_close_with_coverage') {
-        if (!['Admin','Superadmin','Cashier'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
+        if (!['Admin','Superadmin','Cashier','MC'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
         if (typeof input.round_id !== 'string' || !input.round_id || input.round_id.length > 100) fail('INVALID_ROUND');
         const result = await db.rpc('close_round_with_coverage', { p_shop: shopId, p_round: input.round_id });
         if (result.error) fail('COVERAGE_UNAVAILABLE', 500);
