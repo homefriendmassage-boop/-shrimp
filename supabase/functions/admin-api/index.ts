@@ -72,7 +72,20 @@ export function validateQuery(input, role, shopId) {
   const { table, operation = 'select' } = input;
   if (!Object.hasOwn(fields, table)) fail('TABLE_NOT_ALLOWED', 403);
   if (!['select', 'insert', 'update', 'delete'].includes(operation)) fail('OPERATION_NOT_ALLOWED', 403);
-  if (role === 'MC' && (!['rounds','tables','bets'].includes(table) || operation !== 'select')) fail('ADMIN_REQUIRED', 403);
+  if (role === 'MC') {
+    if (!['rounds','tables','bets'].includes(table)) fail('ADMIN_REQUIRED', 403);
+    if (operation !== 'select') {
+      if (table !== 'tables' || !['insert','update'].includes(operation)) fail('ADMIN_REQUIRED', 403);
+      if (operation === 'insert') {
+        const rows = Array.isArray(input.values) ? input.values : [input.values];
+        if (rows.some(row => typeof row?.table_no !== 'string' || !/^\d{1,8}$/.test(row.table_no) || row.credit !== 0)) {
+          fail('TABLE_INVALID');
+        }
+      } else if (Object.keys(input.values ?? {}).some(key => !['table_name','cash_limit','is_open','is_hidden'].includes(key))) {
+        fail('ADMIN_REQUIRED', 403);
+      }
+    }
+  }
   if (['Cashier','Operator'].includes(role)) {
     if (operation === 'select' && !['tables','rounds','bets'].includes(table)) fail('ADMIN_REQUIRED', 403);
     const allowedTableFields = ['is_open'];
@@ -1452,7 +1465,8 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       const shop = await db.from('shops').select('shop_id,status,partner_group_id,partner_group_name').eq('shop_id', shopId).maybeSingle();
       if (shop.error) fail('DATABASE_ERROR', 500);
       if (!shop.data || String(shop.data.status).toLowerCase() !== 'active') fail('SHOP_NOT_AVAILABLE', 403);
-      if (staff.data.role === 'MC' && !['access','query','round_finalize','table_cash_bet','round_open','round_close_with_coverage'].includes(input.action)) {
+      if (staff.data.role === 'MC' && !['access','query','round_finalize','table_cash_bet','round_open','round_close_with_coverage',
+        'table_bulk_create','table_correct_bet','table_guest_manage','table_qr'].includes(input.action)) {
         fail('ADMIN_REQUIRED', 403);
       }
       if (staff.data.role === 'Operator' && !['access','query','table_qr','table_guest_manage','table_cash_payment','table_cash_bet'].includes(input.action)) {
@@ -1563,7 +1577,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true });
       }
       if (input.action === 'table_correct_bet') {
-        if (!['Admin','Superadmin','Cashier'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
+        if (!['Admin','Superadmin','Cashier','MC'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
         const { operation, request_id, bet_id, table_no, round_id, reason, side, amount, expected_side, expected_amount } = input;
         const validSide = value => ['คู่','คี่'].includes(value);
         const validAmount = value => typeof value === 'string' && /^\d{1,9}(?:\.\d{1,2})?$/.test(value);
@@ -1863,7 +1877,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       if (spec.operation === 'select') {
         const mcColumns = staff.data.role === 'MC' ? {
           bets: 'bet_id,round_id,table_no,bet_type,amount,status,play_mode,cash_table',
-          tables: 'table_no,credit,cash_limit,table_name,is_open,is_hidden,parent_table_no,guest_bill_closed',
+          tables: 'table_no,credit,cash_limit,table_name,is_open,is_hidden,parent_table_no,guest_bill_closed,guest_uid',
         }[spec.table] : undefined;
         if (mcColumns && [...spec.filters, ...spec.orders].some(({ column }) =>
           column !== 'shop_id' && !mcColumns.split(',').includes(column))) fail('COLUMN_NOT_ALLOWED', 403);
