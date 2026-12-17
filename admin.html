@@ -3519,7 +3519,7 @@
           + (desk?.parent_table_no ? ' / ' + deskName(desk) : '')
         : 'เลือกโต๊ะจากผัง';
       document.getElementById('tableBackToGrid').hidden = !physical;
-      const canReviewHistory = canSettleCashTables() || currentUserRole === 'Operator';
+      const canReviewHistory = canCorrectCashBets() || currentUserRole === 'Operator';
       setTableHistoryDesk(canReviewHistory ? physical?.table_no : null);
       const billStatuses = new Map(children.map(child => {
         const action = settlementState(child);
