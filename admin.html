@@ -1021,7 +1021,7 @@
             return;
           }
           if (new URLSearchParams(location.search).get('saas') === '1' || urlParams.get('saas') === '1') {
-            const { mountSaasAdmin } = await import('./saas-admin.js?v=plan-deadline');
+            const { mountSaasAdmin } = await import('./saas-admin.js?v=portal-recovery');
             await mountSaasAdmin();
             return;
           }

@@ -90,19 +90,36 @@ export async function mountSaasAdmin() {
   async function request(action, details = {}) {
     const token = liff.getIDToken();
     if (!token) throw new Error('LINE_AUTH_INVALID');
-    const response = await fetch(APP_CONFIG.SUPABASE_URL + '/functions/v1/admin-api', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: APP_CONFIG.SUPABASE_ANON_KEY,
-        Authorization: 'Bearer ' + token,
-      },
-      body: JSON.stringify({ action, ...details }),
-      signal: AbortSignal.timeout(15000),
-    });
-    const data = await response.json();
-    if (!response.ok || !data.ok) throw new Error(data.code || 'SHOP_PORTAL_UNAVAILABLE');
+    let response;
+    try {
+      response = await fetch(APP_CONFIG.SUPABASE_URL + '/functions/v1/admin-api', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: APP_CONFIG.SUPABASE_ANON_KEY,
+          Authorization: 'Bearer ' + token,
+        },
+        body: JSON.stringify({ action, ...details }),
+        signal: AbortSignal.timeout(20000),
+      });
+    } catch (error) {
+      throw new Error(error?.name === 'TimeoutError' ? 'ADMIN_API_TIMEOUT' : 'ADMIN_API_UNAVAILABLE');
+    }
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(data?.code || 'ADMIN_API_HTTP_' + response.status);
+    if (data?.ok !== true) throw new Error(data?.code || 'ADMIN_API_RESPONSE_INVALID');
     return data;
+  }
+
+  async function readShopPortal() {
+    try {
+      return await request('platform_shop_portal');
+    } catch (error) {
+      const transient = ['ADMIN_API_TIMEOUT', 'ADMIN_API_UNAVAILABLE', 'ADMIN_API_HTTP_502',
+        'ADMIN_API_HTTP_503', 'ADMIN_API_HTTP_504'].includes(error.message);
+      if (!transient) throw error;
+      return request('platform_shop_portal');
+    }
   }
 
   function renderShops() {
@@ -184,7 +201,7 @@ export async function mountSaasAdmin() {
             : 'ยืนยันผลการบันทึกไม่ได้ กรุณาตรวจสถานะล่าสุดก่อนทำซ้ำ';
         }
       }
-      const data = await request('platform_shop_portal');
+      const data = await readShopPortal();
       if (data.can_invite !== true) throw new Error('PLATFORM_ADMIN_REQUIRED');
       allShops = data.platform_shops ?? [];
       renderShops();
@@ -195,9 +212,17 @@ export async function mountSaasAdmin() {
       shops.hidden = filters.hidden = count.hidden = true;
       const denied = error.message === 'PLATFORM_ADMIN_REQUIRED';
       refresh.hidden = denied;
-      statusText.textContent = denied ? 'บัญชี LINE นี้ไม่มีสิทธิ์แอดมินแพลตฟอร์ม'
-        : error.message === 'LINE_AUTH_INVALID' ? 'กรุณาเปิดลิงก์นี้ใน LINE เพื่อเข้าสู่ระบบใหม่'
-        : 'โหลดสถานะล่าสุดไม่สำเร็จ กรุณารีเฟรชรายการ';
+      const messages = {
+        PLATFORM_ADMIN_REQUIRED: 'บัญชี LINE นี้ไม่มีสิทธิ์แอดมินแพลตฟอร์ม',
+        LINE_AUTH_INVALID: 'กรุณาเปิดลิงก์นี้ใน LINE เพื่อเข้าสู่ระบบใหม่',
+        ADMIN_API_HTTP_402: 'Supabase จำกัดคำขอ กรุณาตรวจสถานะใน Billing',
+        ADMIN_API_TIMEOUT: 'ระบบแอดมินตอบกลับช้า กรุณารีเฟรชรายการ',
+        ADMIN_API_UNAVAILABLE: 'เชื่อมต่อระบบแอดมินไม่สำเร็จ กรุณารีเฟรชรายการ',
+        SHOP_PORTAL_UNAVAILABLE: 'ระบบแอดมินโหลดข้อมูลร้านไม่สำเร็จ กรุณาตรวจ Logs ของ admin-api',
+      };
+      const code = /^[A-Z][A-Z0-9_]{1,79}$/.test(error.message) ? error.message : 'UNKNOWN_ERROR';
+      statusText.textContent = (Object.hasOwn(messages, code) ? messages[code] : 'โหลดสถานะล่าสุดไม่สำเร็จ')
+        + ' [' + code + ']';
     } finally {
       busy = false;
       refresh.disabled = statusFilter.disabled = planFilter.disabled = false;
