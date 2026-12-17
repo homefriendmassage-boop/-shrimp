@@ -6,7 +6,7 @@
   <title>Admin Panel - บ่อตกกุ้ง</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="admin-api-client.js?v=balance-reports"></script>
+  <script src="admin-api-client.js?v=table-history"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -194,6 +194,11 @@
     #tableWorkspace button:focus-visible { outline:2px solid #fff; outline-offset:2px; }
     #tableWorkspace { display:grid; gap:16px; align-items:start; }
     #tablePicker { grid-area:picker; min-width:0; scroll-margin-top:12px; }
+    #tableCashHistory { margin-top: 12px; padding: 12px; border: 1px solid var(--border, #3f465a); border-radius: 12px; overflow-wrap: anywhere; }
+    #tableCashHistory summary { cursor: pointer; font-weight: 700; }
+    #tableCashHistory form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 12px; }
+    #tableCashHistoryEntries > li { margin-block: 10px; }
+    #tableCashHistoryEntries ul { padding-inline-start: 18px; }
     #tableDeskWorkspace { grid-area:desk; min-width:0; position:relative; }
     #tableCashOverview { grid-area:cash; min-width:0; }
     #tableWorkspace { grid-template-areas:"picker" "desk" "cash"; }
@@ -612,6 +617,17 @@
               <p id="selectedTableBillsEmpty" hidden></p>
               <ul id="selectedTableBills"></ul>
             </section>
+            <details id="tableCashHistory" hidden>
+              <summary>ประวัติผลรอบและรับ–จ่ายของโต๊ะ</summary>
+              <form id="tableCashHistoryForm">
+                <label>วันบัญชี (เริ่ม 06:00 น.)
+                  <input id="tableCashHistoryDay" type="date" class="form-control" required>
+                </label>
+                <button type="submit" class="btn btn-outline">ดูประวัติ</button>
+              </form>
+              <p id="tableCashHistoryMessage" role="status"></p>
+              <ul id="tableCashHistoryEntries"></ul>
+            </details>
           </aside>
           <div id="tableCashOverview">
             <section id="cashierCashSummary" class="hidden" aria-labelledby="cashRoundTitle">
@@ -3331,6 +3347,92 @@
     }
     let tableRequest = 0;
     const deskName = desk => desk.table_name || 'โต๊ะ ' + desk.table_no;
+    const tableHistory = document.getElementById('tableCashHistory');
+    const tableHistoryDay = document.getElementById('tableCashHistoryDay');
+    const tableHistoryMessage = document.getElementById('tableCashHistoryMessage');
+    const tableHistoryEntries = document.getElementById('tableCashHistoryEntries');
+    const tableHistoryTime = new Intl.DateTimeFormat('th-TH', {
+      timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+    });
+    let tableHistoryRequest = 0;
+    function setTableHistoryDesk(table) {
+      tableHistory.hidden = !table;
+      const key = table ? JSON.stringify([currentShopId, table]) : '';
+      if (tableHistory.dataset.key === key) return;
+      tableHistoryRequest++;
+      tableHistory.dataset.key = key;
+      tableHistory.dataset.table = table || '';
+      tableHistory.open = false;
+      tableHistoryEntries.replaceChildren();
+      tableHistoryMessage.textContent = '';
+    }
+    async function loadTableHistory() {
+      if (tableHistory.hidden || !tableHistoryDay.value) return;
+      const request = ++tableHistoryRequest;
+      const day = tableHistoryDay.value;
+      const table = tableHistory.dataset.table;
+      tableHistoryEntries.replaceChildren();
+      tableHistoryMessage.textContent = 'กำลังโหลดประวัติ…';
+      try {
+        const { entries } = await _supabase.tableCashHistory(table, day);
+        if (request !== tableHistoryRequest) return;
+        const rows = new Map();
+        const label = net => net > 0 ? 'จ่ายตามผลรอบ ' + tableMoney(net)
+          : net < 0 ? 'เก็บตามผลรอบ ' + tableMoney(-net) : 'สุทธิ ' + tableMoney(0);
+        for (const entry of entries) {
+          const time = tableHistoryTime.format(new Date(entry.happened_at));
+          const bill = entry.table_no !== table
+            ? 'บิล ' + (entry.table_name || entry.table_no) + ' · ' : '';
+          if (entry.kind !== 'result') {
+            const line = document.createElement('li');
+            line.textContent = time + ' · ' + bill
+              + (entry.kind === 'deposit' ? 'บันทึกรับจากลูกค้า ' : 'บันทึกจ่ายให้ลูกค้า ')
+              + tableMoney(entry.amount) + (entry.staff_name ? ' · ' + entry.staff_name : '');
+            tableHistoryEntries.append(line);
+            continue;
+          }
+          if (!rows.has(entry.round_id)) {
+            const line = document.createElement('li');
+            const title = document.createElement('strong');
+            title.textContent = time + ' · รอบ ' + entry.round_id
+              + (entry.result ? ' · ' + entry.result : '') + (entry.weight == null ? '' : ' · ' + entry.weight + ' กรัม');
+            const total = document.createElement('div');
+            const bills = document.createElement('ul');
+            line.append(title, total, bills);
+            tableHistoryEntries.append(line);
+            rows.set(entry.round_id, { total, bills, cents: 0 });
+          }
+          const round = rows.get(entry.round_id);
+          const item = document.createElement('li');
+          const status = { Win: 'ชนะ', Lose: 'แพ้', Cancelled: 'ยกเลิก' }[entry.bet_status];
+          item.textContent = bill + entry.bet_type + ' · ลง ' + tableMoney(entry.amount) + ' · ' + status
+            + (entry.bet_status === 'Win' ? ' · ยอดตามผลรวมเงินลง ' + tableMoney(entry.payout) : '');
+          round.bills.append(item);
+          round.cents += Math.round(Number(entry.net) * 100);
+          round.total.textContent = label(round.cents / 100);
+        }
+        tableHistoryMessage.textContent = entries.length
+          ? 'รายการรับ–จ่ายแสดงตามเวลาที่บันทึก ยอดตามผลรอบยังไม่หักเงินที่รับหรือจ่ายจริง'
+          : 'ไม่พบผลรอบหรือรายการรับ–จ่ายของโต๊ะในวันบัญชีนี้';
+      } catch {
+        if (request === tableHistoryRequest) tableHistoryMessage.textContent = 'โหลดประวัติไม่สำเร็จ กดดูประวัติเพื่อลองอีกครั้ง';
+      }
+    }
+    tableHistoryDay.addEventListener('change', () => {
+      tableHistoryRequest++;
+      tableHistoryEntries.replaceChildren();
+      tableHistoryMessage.textContent = '';
+    });
+    tableHistory.addEventListener('toggle', () => {
+      if (!tableHistory.open) return;
+      if (!tableHistoryDay.value) tableHistoryDay.value = shopAccountingDay();
+      void loadTableHistory();
+    });
+    document.getElementById('tableCashHistoryForm').addEventListener('submit', event => {
+      event.preventDefault();
+      void loadTableHistory();
+    });
+
     document.getElementById('tableFilter').addEventListener('change', renderTableGrid);
     document.getElementById('tableBackToGrid').addEventListener('click', () => {
       document.getElementById('tablePicker').scrollIntoView({ block: 'start' });
@@ -3417,6 +3519,8 @@
           + (desk?.parent_table_no ? ' / ' + deskName(desk) : '')
         : 'เลือกโต๊ะจากผัง';
       document.getElementById('tableBackToGrid').hidden = !physical;
+      const canReviewHistory = canSettleCashTables() || currentUserRole === 'Operator';
+      setTableHistoryDesk(canReviewHistory ? physical?.table_no : null);
       const billStatuses = new Map(children.map(child => {
         const action = settlementState(child);
         const label = pending.has(child.table_no) ? 'รอผล'
