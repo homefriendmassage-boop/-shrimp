@@ -403,7 +403,7 @@ test('MC can read shop round status and finalize via the existing settlement RPC
   const calls = [];
   const { handler, queries } = setup({ role: 'MC', rpc: async (name, args) => {
     calls.push([name, args]);
-    return { data: 'ENDED' };
+    return { data: name === 'place_guest_cash_table_bet' ? { code: 'PLACED', bet_id: args.p_id } : 'ENDED' };
   } });
   const send = async payload => {
     queries.length = 0;
@@ -417,7 +417,8 @@ test('MC can read shop round status and finalize via the existing settlement RPC
     { action: 'round_open' },
     { action: 'round_close_with_coverage', ...round },
     { action: 'round_finalize_balanced', ...round },
-    { action: 'query', table: 'bets' },
+    { action: 'query', table: 'tables', operation: 'update', values: { cash_limit: 10000 } },
+    { action: 'table_correct_bet' },
     { action: 'query', table: 'users' },
     { action: 'query', table: 'rounds', operation: 'update', values: { status: 'Closed' } }
   ]) {
@@ -426,6 +427,14 @@ test('MC can read shop round status and finalize via the existing settlement RPC
   assert.equal((await send({ action: 'round_finalize', ...round, weight: 0 })).status, 400);
   assert.equal((await send({ action: 'round_finalize', ...round })).status, 200);
   assert.deepEqual(calls, [['finalize_staff_round', { p_shop: 'SHOP_005', p_round: 'R-1', p_weight: 22 }]]);
+  assert.equal((await send({ action: 'query', table: 'bets' })).status, 200);
+  assert.ok(queries.at(-1).calls.some(call => call.join(':') === 'eq:cash_table:true'));
+  assert.equal((await send({ action: 'query', table: 'tables' })).status, 200);
+  const betId = '36baba56-4c79-454c-bfb0-dfb9a5254534';
+  assert.equal((await send({ action: 'table_cash_bet', table_no: '1', round_id: 'R-1',
+    bet_id: betId, bet_type: 'คู่', amount: '10000' })).status, 200);
+  assert.equal(calls.at(-1)[0], 'place_guest_cash_table_bet');
+  assert.equal(calls.at(-1)[1].p_amount, '10000');
   const inactive = setup({ role: 'MC', active: false });
   assert.equal((await inactive.handler(request({ action: 'round_finalize', ...round }))).status, 403);
 });

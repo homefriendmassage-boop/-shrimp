@@ -12,7 +12,7 @@ const fields = {
   backer_logs: 'id shop_id round_id uid member_id share_percent gap_amount result_status pnl_amount water_fee_deducted wallet_balance_after created_at',
   transactions: 'id shop_id target_id type amount admin_name target_type created_at cash_table_no',
   topup_requests: 'id shop_id uid member_id display_name type amount method fee_option slip_url status admin_name created_at',
-  system_settings: 'id shop_id water_margin min_bet max_bet round_duration comm_rate withdrawal_fee_mode created_at'
+  system_settings: 'id shop_id water_margin min_bet max_bet table_min_bet table_max_bet round_duration comm_rate withdrawal_fee_mode created_at'
 };
 const writes = {
   users: { update: 'role status credit_balance total_deposit commission_balance backer_share backer_water_fee' },
@@ -21,7 +21,7 @@ const writes = {
   bets: { update: 'status' },
   transactions: { insert: 'shop_id target_id type amount admin_name target_type' },
   topup_requests: { update: 'status admin_name' },
-  system_settings: { update: 'water_margin min_bet max_bet round_duration comm_rate withdrawal_fee_mode' }
+  system_settings: { update: 'water_margin min_bet max_bet table_min_bet table_max_bet round_duration comm_rate withdrawal_fee_mode' }
 };
 const identity = { users: ['uid', 'member_id'], tables: ['table_no'], rounds: ['round_id'], bets: ['bet_id'], topup_requests: ['id'] };
 const fail = (code, status = 400) => { throw Object.assign(new Error(code), { status }); };
@@ -72,7 +72,7 @@ export function validateQuery(input, role, shopId) {
   const { table, operation = 'select' } = input;
   if (!Object.hasOwn(fields, table)) fail('TABLE_NOT_ALLOWED', 403);
   if (!['select', 'insert', 'update', 'delete'].includes(operation)) fail('OPERATION_NOT_ALLOWED', 403);
-  if (role === 'MC' && (table !== 'rounds' || operation !== 'select')) fail('ADMIN_REQUIRED', 403);
+  if (role === 'MC' && (!['rounds','tables','bets'].includes(table) || operation !== 'select')) fail('ADMIN_REQUIRED', 403);
   if (['Cashier','Operator'].includes(role)) {
     if (operation === 'select' && !['tables','rounds','bets'].includes(table)) fail('ADMIN_REQUIRED', 403);
     const allowedTableFields = ['is_open'];
@@ -1452,7 +1452,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       const shop = await db.from('shops').select('shop_id,status,partner_group_id,partner_group_name').eq('shop_id', shopId).maybeSingle();
       if (shop.error) fail('DATABASE_ERROR', 500);
       if (!shop.data || String(shop.data.status).toLowerCase() !== 'active') fail('SHOP_NOT_AVAILABLE', 403);
-      if (staff.data.role === 'MC' && !['access','query','round_finalize'].includes(input.action)) {
+      if (staff.data.role === 'MC' && !['access','query','round_finalize','table_cash_bet'].includes(input.action)) {
         fail('ADMIN_REQUIRED', 403);
       }
       if (staff.data.role === 'Operator' && !['access','query','table_qr','table_guest_manage','table_cash_payment','table_cash_bet'].includes(input.action)) {
@@ -1761,6 +1761,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         });
         if (['BET_MINIMUM','BET_WHOLE_HUNDREDS','PLAN_TABLES_REQUIRED'].includes(result.error?.message)) fail(result.error.message, 409);
         if (result.error) fail('BET_UNAVAILABLE', 500);
+        if (result.data?.code === 'BET_LIMIT') return reply({ ok: false, ...result.data }, 409);
         if (result.data?.code !== 'PLACED') fail(result.data?.code || 'BET_UNAVAILABLE', 409);
         return reply({ ok: true, bet_id: result.data.bet_id });
       }
@@ -1859,7 +1860,16 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       if (spec.table === 'users' && spec.operation === 'update' && input.values.role === 'Promoter'
             && !(await planFeatures(db, shopId)).promoters) fail('PLAN_PROMOTERS_REQUIRED', 403);
       let query = db.from(spec.table);
-      if (spec.operation === 'select') query = query.select(spec.columns);
+      if (spec.operation === 'select') {
+        const mcColumns = staff.data.role === 'MC' ? {
+          bets: 'bet_id,round_id,table_no,bet_type,amount,status,play_mode,cash_table',
+          tables: 'table_no,credit,cash_limit,table_name,is_open,is_hidden,parent_table_no,guest_bill_closed',
+        }[spec.table] : undefined;
+        if (mcColumns && [...spec.filters, ...spec.orders].some(({ column }) =>
+          column !== 'shop_id' && !mcColumns.split(',').includes(column))) fail('COLUMN_NOT_ALLOWED', 403);
+        query = query.select(mcColumns || spec.columns);
+        if (mcColumns && spec.table === 'bets') query = query.eq('cash_table', true);
+      }
       else if (spec.operation === 'insert') {
         const rows = (Array.isArray(input.values) ? input.values : [input.values]).map(r => ({ ...r, shop_id: shopId }));
         // Reject cross-shop foreign keys, which the current schema does not constrain as composite keys.
