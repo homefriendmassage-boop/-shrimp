@@ -18,3 +18,6 @@ verify_jwt = false
 
 [functions.mc-board]
 verify_jwt = false
+
+[functions.table-operations]
+verify_jwt = false

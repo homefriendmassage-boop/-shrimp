@@ -6,7 +6,7 @@
   <title>Admin Panel - บ่อตกกุ้ง</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="admin-api-client.js?v=admin-access-retry"></script>
+  <script src="admin-api-client.js?v=table-operations"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -3020,6 +3020,8 @@
       ROUND_STILL_OPEN: 'รอบนี้ยังเปิดรับลูกค้าอยู่',
       ROUND_LOCKED: 'รอบนี้เริ่มตัดผลแล้วหรือเป็นรอบเก่า กรุณาโหลดรอบล่าสุด',
       BET_CHANGED: 'บิลนี้มีการเปลี่ยนแปลง กรุณาตรวจยอดล่าสุด',
+      TABLE_ACCESS_UNAVAILABLE: 'ระบบตรวจสิทธิ์โต๊ะชั่วคราวไม่ได้ กรุณาลองใหม่',
+      ADMIN_API_HTTP_404: 'ระบบแก้ยอดสำหรับ MC ยังไม่พร้อมใช้งาน',
       BET_LIMIT: 'ยอดเกินช่วงขั้นต่ำหรือสูงสุดต่อบิลโต๊ะ',
       BET_INVALID: 'กรุณาตรวจยอดและเหตุผล',
       BET_MINIMUM: 'ยอดต่ำกว่าขั้นต่ำต่อบิล',
@@ -3065,9 +3067,9 @@
       if (correctionRetry?.key !== key) {
         correctionRetry = { key, id: crypto.randomUUID(), betId: bet?.bet_id || crypto.randomUUID() };
       }
-      await _supabase.correctTableCashBet({
-        ...payload, bet_id: correctionRetry.betId, request_id: correctionRetry.id,
-      });
+      const request = { ...payload, bet_id: correctionRetry.betId, request_id: correctionRetry.id };
+      if (currentUserRole === 'MC') await _supabase.correctMcTableCashBet(request);
+      else await _supabase.correctTableCashBet(request);
       correctionRetry = null;
       document.getElementById('staffCashBetForm').classList.add('hidden');
       await Promise.all([loadTableList(), fetchAdminDashboard()]);
@@ -3414,8 +3416,9 @@
         tableHistoryMessage.textContent = entries.length
           ? 'รายการรับ–จ่ายแสดงตามเวลาที่บันทึก ยอดตามผลรอบยังไม่หักเงินที่รับหรือจ่ายจริง'
           : 'ไม่พบผลรอบหรือรายการรับ–จ่ายของโต๊ะในวันบัญชีนี้';
-      } catch {
-        if (request === tableHistoryRequest) tableHistoryMessage.textContent = 'โหลดประวัติไม่สำเร็จ กดดูประวัติเพื่อลองอีกครั้ง';
+      } catch (error) {
+        if (request === tableHistoryRequest) tableHistoryMessage.textContent = error.message === 'ADMIN_API_HTTP_404'
+          ? 'ระบบประวัติโต๊ะยังไม่พร้อมใช้งาน' : 'โหลดประวัติไม่สำเร็จ กดดูประวัติเพื่อลองอีกครั้ง';
       }
     }
     tableHistoryDay.addEventListener('change', () => {
@@ -3649,7 +3652,7 @@
         amount.className = 'table-bill-amount';
         amount.textContent = tableMoney(bet.amount);
         row.append(side, amount);
-        if (canCorrectCashBets() && !tableRound.locked && ['Open','Closed'].includes(tableRound.status)
+        if ((canCorrectCashBets() || currentUserRole === 'MC') && !tableRound.locked && ['Open','Closed'].includes(tableRound.status)
             && bet.cash_table && bet.status === 'Active') {
           const details = { table_no: desk.table_no, round_id: tableRound.id };
           const opposite = bet.bet_type === 'คู่' ? 'คี่' : 'คู่';

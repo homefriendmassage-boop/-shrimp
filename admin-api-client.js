@@ -74,6 +74,7 @@ function createAdminApiClient(config, getShopId) {
   return {
     from,
     correctTableCashBet: details => call({ action: 'table_correct_bet', ...details }),
+    correctMcTableCashBet: details => call({ ...details, action: 'mc_correction' }, 'table-operations'),
     readCoverage: (roundId = '') => call({ action: 'coverage_read', round_id: roundId }),
     moveBackerFunds: details => call({ action: 'coverage_move', ...details }),
     setCoverageFund: details => call({ action: 'coverage_fund', ...details }),
@@ -83,7 +84,7 @@ function createAdminApiClient(config, getShopId) {
     bankerPayout: details => call({ action: 'banker_payout', ...details }),
     openRound: () => call({ action: 'round_open' }),
     finalizeRound: (roundId, weight) => call({ action: 'round_finalize', round_id: roundId, weight }),
-    tableCashHistory: (table, day) => call({ action: 'table_cash_history', table_no: table, day }),
+    tableCashHistory: (table, day) => call({ action: 'history', table_no: table, day }, 'table-operations'),
     tableRoundSummary: roundId => call({ action: 'table_round_summary', round_id: roundId }),
     beginRoundSettlement: (roundId, weight, resolver) => call({
       action: 'round_begin_settlement', round_id: roundId, weight, resolver,
