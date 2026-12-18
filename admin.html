@@ -6,6 +6,7 @@
   <title>Admin Panel - บ่อตกกุ้ง</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
+  <script src="table-payments-ui.js?v=1"></script>
   <script src="admin-api-client.js?v=staff-table-management"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
@@ -593,6 +594,7 @@
             </div>
             <p id="selectedTableStatus"></p>
             <div id="tableGuestPanel" hidden></div>
+            <div id="tableGroupPayments" class="table-physical-actions" hidden></div>
             <div id="physicalTableActions" class="table-physical-actions" hidden></div>
             <div id="selectedTableActions"></div>
             <form id="staffCashBetForm" class="hidden" style="margin-bottom:12px">
@@ -629,13 +631,22 @@
           </aside>
           <div id="tableCashOverview">
             <section id="cashierCashSummary" class="hidden" aria-labelledby="cashRoundTitle">
-              <h2 id="cashRoundTitle" tabindex="-1">รับ–จ่ายเงินสด</h2>
+              <h2 id="cashRoundTitle" tabindex="-1">ยอดค้างรับ–จ่ายของโต๊ะ</h2>
               <dl class="table-cash-totals cashier-pending-totals">
                 <div class="cash-total-pay"><dt>ยอดค้างจ่ายทุกโต๊ะ</dt><dd id="tableTotalPay">—</dd></div>
                 <div class="cash-total-receive"><dt>ยอดค้างเก็บทุกโต๊ะ</dt><dd id="tableTotalReceive">—</dd></div>
               </dl>
+              <details id="tablePaymentReport">
+                <summary>ทวนยอดรับ–จ่ายและเคลียร์รายพนักงาน</summary>
+                <label>รอบชั่ง <select id="tablePaymentReportRound" class="form-control"></select></label>
+                <button type="button" id="tablePaymentReportReload" class="btn btn-outline">โหลดรายการล่าสุด</button>
+                <p id="tablePaymentReportStatus" role="status"></p>
+                <img id="tablePaymentReportImage" alt="ภาพสลิป" style="max-width:100%;max-height:60vh" hidden>
+                <input id="tablePaymentReimbursementProof" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+                <div id="tablePaymentReportRows"></div>
+              </details>
               <details id="cashRoundHistory">
-                <summary>สรุปเงินสดรายรอบ</summary>
+                <summary>สรุปยอดโต๊ะรายรอบ</summary>
                 <p id="cashRoundRecovery" hidden>บันทึกผลรอบที่ค้างแล้ว เครดิตของบิลเดิมจ่ายเพียงครั้งเดียว</p>
                 <label for="cashRoundSelect">รอบที่ตัดผลแล้ว</label>
                 <select id="cashRoundSelect" class="form-control"></select>
@@ -886,6 +897,28 @@
 
 
 
+  <dialog id="tablePaymentDialog" aria-labelledby="tablePaymentTitle" style="width:min(520px,93vw);max-height:88dvh;background:#171925;color:white;border:1px solid #465472;border-radius:14px">
+    <h2 id="tablePaymentTitle"></h2>
+    <form id="tablePaymentForm">
+      <label>รอบชั่งสำหรับเคลียร์ยอด <select id="tablePaymentRound" class="form-control" required></select></label>
+      <label>วิธีรับ–จ่าย <select id="tablePaymentMethod" class="form-control">
+        <option value="cash">เงินสด</option><option value="transfer">โอนผ่านบัญชีร้าน</option><option value="advance">พนักงานสำรองโอน</option>
+      </select></label>
+      <button type="button" id="tablePaymentSelectAll" class="btn btn-outline">เลือกครบทุกบิล</button>
+      <button type="button" id="tablePaymentClearAmounts" class="btn btn-outline">ล้างยอดที่เลือก</button>
+      <div id="tablePaymentAllocations"></div>
+      <p>ยอดรวม <strong id="tablePaymentTotal"></strong></p>
+      <p id="tablePaymentQrNotice" hidden></p>
+      <div id="tablePaymentQr" hidden></div>
+      <div id="tablePaymentProofFields" hidden>
+        <label>แนบสลิป <input id="tablePaymentProof" type="file" class="form-control" accept="image/jpeg,image/png,image/webp"></label>
+        <label>ถ่ายรูปสลิป <input id="tablePaymentCamera" type="file" class="form-control" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
+      </div>
+      <p id="tablePaymentStatus" role="status"></p>
+      <button type="submit" id="tablePaymentSubmit" class="btn btn-green">บันทึกรับ–จ่าย</button>
+      <button type="button" id="tablePaymentDismiss" class="btn btn-outline">ปิด</button>
+    </form>
+  </dialog>
   <dialog id="boardPasswordDialog" aria-labelledby="boardPasswordTitle" style="background:#171925;color:white;border:1px solid #465472;border-radius:14px;max-width:min(400px,85vw)">
     <form id="boardPasswordForm">
       <h2 id="boardPasswordTitle">ตั้งรหัสผ่านจอทีวีและ MC</h2>
@@ -2829,8 +2862,6 @@
       }
     }
     
-    let cashPaymentRetry = null;
-    let cashPaymentBusy = false;
     let backerMovementRetry = null;
     let backerMovementBusy = false;
 
@@ -2873,11 +2904,11 @@
               void loadTableList().catch(() => {});
               return alert('โต๊ะ ' + tId + ' ' + label + 'ได้สูงสุด ' + tableMoney(limit));
             }
-            if (!confirm(`ยืนยัน${label} ${tableMoney(amount)} สำหรับโต๊ะ ${tId}?`)) return;
-            await recordCashAtTable(tId, type, amountStr);
-            document.getElementById('txtTargetId').value = '';
-            document.getElementById('txtAmount').value = '';
-            renderCreditActions();
+            if (!tableDesks.some(row => row.table_no === tId)) await loadTableList();
+            const desk = tableDesks.find(row => row.table_no === tId);
+            const parent = desk?.parent_table_no ? tableDesks.find(row => row.table_no === desk.parent_table_no) : desk;
+            if (!parent) throw new Error('ไม่พบโต๊ะเงินสดในผัง');
+            await openStaffTablePayment(parent, type, desk, amountStr);
             return;
           }
           if (!confirm(`ยืนยัน${action} ${amount} บาท ให้กับโต๊ะ ${tId}?`)) return;
@@ -2983,17 +3014,61 @@
       CASH_AMOUNT_EXCEEDS_BALANCE: 'จำนวนเงินเกินยอดที่รับหรือจ่ายได้ กรุณาตรวจยอดโต๊ะล่าสุด',
     };
 
-    async function recordCashAtTable(table, type, amount) {
-      if (cashPaymentBusy) return;
-      cashPaymentBusy = true;
-      const key = JSON.stringify([currentShopId, table, type, amount]);
-      if (cashPaymentRetry?.key !== key) cashPaymentRetry = { key, id: crypto.randomUUID() };
+    const tablePaymentsUi = createTablePaymentsUi({
+      config: APP_CONFIG,
+      shopId: () => currentShopId,
+      ledgerChanged: async () => {
+        await Promise.allSettled([loadTableList(), fetchAdminDashboard()]);
+      },
+    });
+
+    function payableDesks(parent, direction) {
+      return tableDesks.filter(row =>
+        (row.table_no === parent.table_no || row.parent_table_no === parent.table_no) &&
+        row.cash_limit != null && !row.guest_bill_closed &&
+        (direction === 'deposit' ? Number(row.credit) < 0 : Number(row.credit) > 0));
+    }
+
+    let legacyTablePayment;
+    let legacyTablePaymentBusy = false;
+    async function openStaffTablePayment(parent, direction, desk, amount) {
+      if (legacyTablePaymentBusy) return;
       try {
-        const { balance } = await _supabase.recordTableCash(table, type, amount, cashPaymentRetry.id);
-        cashPaymentRetry = null;
-        alert('บันทึกเงินสดแล้ว · ยอดโต๊ะ ฿' + Number(balance).toLocaleString('th-TH'));
-      } finally { cashPaymentBusy = false; }
-      await loadTableList();
+        await tablePaymentsUi.openPayment({ parent, desk, direction, amount,
+          candidates: payableDesks(parent, direction),
+          preferredRound: tableRound?.status === 'Ended' ? tableRound.id : undefined,
+        });
+      } catch (error) {
+        if (!['TABLE_PAYMENT_HTTP_404','TABLE_PAYMENT_NOT_INSTALLED','NOT_FOUND'].includes(error.message)) {
+          alert(tablePaymentsUi.message(error));
+          return;
+        }
+        if (!desk) {
+          alert('ระบบรับรวมยังไม่ได้เปิดใช้ กรุณาเลือกบิลเพื่อบันทึกเงินสดทีละบิล');
+          return;
+        }
+        const label = direction === 'deposit' ? 'รับเงินสดจากลูกค้า' : 'จ่ายเงินสดให้ลูกค้า';
+        const value = prompt(label + ' · ใช้ระบบเดิม รายการจะไม่เข้าเคลียร์ยอดรายพนักงาน',
+          amount ?? Math.abs(Number(desk.credit)).toFixed(2));
+        if (value === null) return;
+        if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(value.trim()) || Number(value) <= 0) {
+          alert('กรุณาตรวจยอดเงินสด');
+          return;
+        }
+        const key = JSON.stringify([currentShopId, desk.table_no, direction, value.trim()]);
+        if (legacyTablePayment?.key !== key) legacyTablePayment = { key, id: crypto.randomUUID() };
+        legacyTablePaymentBusy = true;
+        try {
+          await _supabase.recordTableCash(desk.table_no, direction, value.trim(), legacyTablePayment.id);
+          legacyTablePayment = null;
+          await loadTableList();
+          alert('บันทึกเงินสดแล้ว');
+        } catch (failure) {
+          alert(cashTablePaymentErrors[failure.message] || 'ยังยืนยันผลการบันทึกเงินสดไม่ได้ กรุณาตรวจยอดก่อนลองใหม่');
+        } finally {
+          legacyTablePaymentBusy = false;
+        }
+      }
     }
 
     async function setCashTableLimit(table, limit) {
@@ -3608,6 +3683,18 @@
           }
         }
       }
+      const groupPayments = document.getElementById('tableGroupPayments');
+      const canAcceptPayment = canCorrectCashBets() || currentUserRole === 'Operator';
+      const receiveGroup = physical && payableDesks(physical, 'deposit').length > 1;
+      const payGroup = physical && payableDesks(physical, 'withdraw').length > 1;
+      const groupKey = JSON.stringify([currentShopId, physical?.table_no, canAcceptPayment, receiveGroup, payGroup]);
+      if (groupPayments.dataset.key !== groupKey) {
+        groupPayments.dataset.key = groupKey;
+        groupPayments.replaceChildren();
+        if (canAcceptPayment && receiveGroup) groupPayments.append(button('รับหลายบิล', () => openStaffTablePayment(physical, 'deposit')));
+        if (canAcceptPayment && payGroup) groupPayments.append(button('จ่ายหลายบิล', () => openStaffTablePayment(physical, 'withdraw')));
+      }
+      groupPayments.hidden = !groupPayments.childElementCount;
       const canReviewHistory = canCorrectCashBets() || currentUserRole === 'Operator';
       setTableHistoryDesk(canReviewHistory ? physical?.table_no : null);
       const billStatuses = new Map(children.map(child => {
@@ -3770,11 +3857,9 @@
       }
       const settlement = settlementState(desk);
       if (settlement) {
-        actions.append(button((balance < 0 ? 'รับยอด ลูกค้า ' : 'จ่าย ลูกค้า ') + tableMoney(Math.abs(balance)), async () => {
-          const amount = prompt(balance < 0 ? 'จำนวนเงินสดที่รับจริง' : 'จำนวนเงินสดที่จ่ายจริง', Math.abs(balance).toFixed(2));
-          if (amount === null || !/^\d{1,9}(?:\.\d{1,2})?$/.test(amount.trim()) || Number(amount) <= 0) return;
-          await recordCashAtTable(desk.table_no, balance < 0 ? 'deposit' : 'withdraw', amount.trim());
-        }, 'table-status-' + settlement));
+        actions.append(button((balance < 0 ? 'รับยอด ลูกค้า ' : 'จ่าย ลูกค้า ') + tableMoney(Math.abs(balance)),
+          () => openStaffTablePayment(physical, balance < 0 ? 'deposit' : 'withdraw', desk),
+          'table-status-' + settlement));
       }
     }
 

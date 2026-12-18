@@ -21,3 +21,6 @@ verify_jwt = false
 
 [functions.table-operations]
 verify_jwt = false
+
+[functions.table-payments]
+verify_jwt = false
