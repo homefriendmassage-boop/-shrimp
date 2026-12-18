@@ -141,12 +141,29 @@ Deno.serve(async (req) => {
     form.set("matchAccount", "true");
     form.set("matchAmount", amount);
     form.set("checkDuplicate", "false");
-    const response = await fetch("https://api.thunder.in.th/v2/verify/bank", {
+    const verify = () => fetch("https://api.thunder.in.th/v2/verify/bank", {
       method: "POST", headers: { Authorization: "Bearer " + thunder }, body: form,
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(7000),
     });
+    const retryable = (response: Response | null) => !response || [502, 503, 504].includes(response.status);
+    let response = await verify().catch(() => null);
+    if (retryable(response)) {
+      if (response?.body) await response.body.cancel().catch(() => {});
+      response = await verify().catch(() => null);
+    }
+    if (!response || response.status === 429 || response.status >= 500) {
+      console.error("wallet slip provider unavailable", { shop, status: response?.status ?? 0 });
+      return reply("SLIP_PROVIDER_UNAVAILABLE", 503);
+    }
+    if ([401, 403].includes(response.status)) {
+      console.error("wallet slip provider authorization failed", { shop, status: response.status });
+      return reply("SLIP_PROVIDER_AUTH", 503);
+    }
     const payload = await response.json().catch(() => null);
-    if (!response.ok || payload?.success !== true) return reply("SLIP_NOT_VERIFIED", 422);
+    if (!response.ok || payload?.success !== true) {
+      console.warn("wallet slip rejected by provider", { shop, status: response.status });
+      return reply("SLIP_NOT_VERIFIED", 422);
+    }
 
     const slip = payload.data;
     const ref = slip?.rawSlip?.transRef;
@@ -186,7 +203,7 @@ Deno.serve(async (req) => {
     if (match.error) return reply("WALLET_UNAVAILABLE", 503);
     const cutoff = Date.parse(match.data?.auto_credit_from);
     if (!Number.isFinite(cutoff) || cutoff > Date.now()) return reply("RECEIVER_MISMATCH", 422);
-    if (time < cutoff) return reply("SLIP_NOT_VERIFIED", 422);
+    if (time < cutoff) return reply("SLIP_BEFORE_ACCOUNT_ENABLED", 422);
 
     const id = crypto.randomUUID();
     const path = shop + "/" + uid + "/" + id + "." + extensions.get(image.type);
