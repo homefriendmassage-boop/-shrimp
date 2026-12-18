@@ -262,30 +262,25 @@
     #cashRoundHistory summary { cursor:pointer; margin:0 0 8px; font-weight:600; }
     #cashRoundMessage:empty { display:none; }
     @media (min-width:1000px) {
-      .table-workspace .container { max-width:1420px; }
-      .table-workspace #tableWorkspace { grid-template-columns:minmax(0, 1.1fr) minmax(360px, 1fr);
-        grid-template-areas:"picker desk" "cash desk"; grid-template-rows:auto 1fr; }
-      .table-workspace #tableListContainer { max-height:45vh; overflow:auto; padding:3px; }
       .table-workspace #tableDeskWorkspace { position:sticky; top:0; max-height:calc(100dvh - 12px);
         overflow:auto; overscroll-behavior:contain; padding:0 3px 6px; }
       .table-workspace #tableBackToGrid { display:none; }
-      .table-workspace #tableListContainer { grid-template-columns:repeat(auto-fill,minmax(102px,1fr)); }
-      .mc-workspace.table-workspace .container { width:100%; max-width:none; padding:8px 12px; }
-      .mc-workspace.table-workspace .header { margin-bottom:6px; padding-bottom:6px; }
-      .mc-workspace.table-workspace #adminTabs { margin-bottom:8px !important; }
+      .table-workspace .container { width:100%; max-width:none; padding:8px 12px; }
+      .table-workspace .header { margin-bottom:6px; padding-bottom:6px; }
+      .table-workspace #adminTabs { margin-bottom:8px !important; }
       .mc-workspace.table-workspace .admin-shortcuts,
       .mc-workspace.table-workspace #cardTableManage > details { display:none; }
-      .mc-workspace.table-workspace #cardTableManage { padding:10px; }
-      .mc-workspace.table-workspace #tableWorkspace {
+      .table-workspace #cardTableManage { padding:10px; }
+      .table-workspace #tableWorkspace {
         grid-template-columns:minmax(0,1fr) minmax(300px,28%);
-        grid-template-areas:"picker desk";
-        grid-template-rows:auto;
+        grid-template-areas:"picker desk" "cash desk";
+        grid-template-rows:auto 1fr;
       }
-      .mc-workspace.table-workspace #tableListContainer {
+      .table-workspace #tableListContainer {
         max-height:none; overflow:visible; gap:5px;
         grid-template-columns:repeat(auto-fill,minmax(88px,1fr));
       }
-      .mc-workspace.table-workspace #tableListContainer button {
+      .table-workspace #tableListContainer button {
         min-height:50px; padding:4px; gap:2px; font-size:0.8rem;
       }
     }
@@ -296,6 +291,7 @@
     #tableGuestPanel .guest-buttons img { width:22px; height:22px; border-radius:50%; vertical-align:middle; margin-right:6px; }
     #selectedTableActions { display:flex; flex-wrap:wrap; gap:8px; }
   </style>
+  <script src="pull-to-refresh.js?v=1" defer></script>
 </head>
 <body>
 
@@ -3450,6 +3446,13 @@
       tableDesks = (data || []).sort((a, b) => a.table_no.localeCompare(b.table_no, 'th', { numeric: true }));
       renderTableGrid();
     }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      window.setPullToRefresh(async () => {
+        if (!document.body.classList.contains('table-workspace')) return location.reload();
+        await Promise.all([loadTableList(), fetchAdminDashboard()]);
+      });
+    });
 
     function renderTableGrid() {
       renderCreditActions();

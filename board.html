@@ -202,6 +202,7 @@
     @media(max-width:860px) { .board-layout { grid-template-columns:minmax(0,1fr); } .history-scroll { max-height:460px; } }
     @media(max-width:420px) { .last-result-left { gap:8px; } .scale-icon { display:none; } }
   </style>
+  <script src="pull-to-refresh.js?v=1" defer></script>
 </head>
 <body>
 
@@ -297,6 +298,11 @@
           <h2 id="historyHeading">สรุปผลแต่ละรอบ</h2>
           <time id="boardHistoryDay">—</time>
         </div>
+        <dl class="daily-summary" aria-label="ผลรวมวันบัญชี">
+          <div><dt>จบรอบ</dt><dd id="historyDayRounds">—</dd></div>
+          <div class="summary-even"><dt>ผลรวมคู่</dt><dd id="historyDayEven">—</dd></div>
+          <div class="summary-odd"><dt>ผลรวมคี่</dt><dd id="historyDayOdd">—</dd></div>
+        </dl>
         <p class="history-message" id="boardHistoryMessage">กำลังโหลดผลรอบ</p>
         <div class="history-scroll" id="boardHistoryScroll" tabindex="0" role="region" aria-label="ตารางผลแต่ละรอบ">
           <div class="round-columns" id="boardHistory"></div>
@@ -425,6 +431,7 @@
     const sessionKey = 'mc-board-session:' + boardShop;
     let boardSession;
     let boardRefreshTimer;
+    let boardRefreshSession;
     try { boardSession = sessionStorage.getItem(sessionKey); } catch {}
 
     function saveSession(session) {
@@ -510,9 +517,15 @@
       }
     }
 
+    document.addEventListener('DOMContentLoaded', () => {
+      window.setPullToRefresh(refreshBoard);
+    });
+
     async function refreshBoard() {
       const session = boardSession;
-      if (!session) return;
+      if (!session || boardRefreshSession === session) return;
+      clearTimeout(boardRefreshTimer);
+      boardRefreshSession = session;
       try {
         const { board } = await requestBoard('read', { board_session: session });
         if (session !== boardSession) return;
@@ -544,9 +557,11 @@
             set(id, label);
           }
         }
-        set('dayRounds', board.daily.rounds ?? Number(board.daily.even) + Number(board.daily.odd));
-        set('dayEven', board.daily.even);
-        set('dayOdd', board.daily.odd);
+        const dayRounds = board.daily.rounds ?? Number(board.daily.even) + Number(board.daily.odd);
+        for (const [id, value] of Object.entries({ Rounds: dayRounds, Even: board.daily.even, Odd: board.daily.odd })) {
+          set('day' + id, value);
+          set('historyDay' + id, value);
+        }
         if (historyDay !== board.accounting_day) {
           historyDay = board.accounting_day;
           historyPage = 0;
@@ -563,6 +578,7 @@
           set('boardConnection', 'ข้อมูลอาจไม่ล่าสุด · กำลังเชื่อมต่อใหม่');
         }
       } finally {
+        if (boardRefreshSession === session) boardRefreshSession = null;
         if (session === boardSession) boardRefreshTimer = setTimeout(refreshBoard, 3000);
       }
     }
