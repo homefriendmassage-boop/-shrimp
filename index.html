@@ -1573,16 +1573,16 @@
         body: form,
         signal: playerTimeoutSignal(30000),
       });
-      const result = await response.json();
-      if (result.code === 'AUTO_CREDIT_DISABLED') return false;
-      if (response.ok && (result.code === 'CREDITED' || result.code === 'ALREADY_CREDITED')) {
+      const result = await response.json().catch(() => null);
+      if (result?.code === 'AUTO_CREDIT_DISABLED') return false;
+      if (response.ok && (result?.code === 'CREDITED' || result.code === 'ALREADY_CREDITED')) {
         alert(result.code === 'CREDITED' ? 'เติม Wallet สำเร็จ' : 'สลิปนี้เติม Wallet สำเร็จไปแล้ว');
         closeTopupModal();
         fetchDashboard();
         return true;
       }
 
-      if (response.ok && ['REVIEW_QUEUED', 'REVIEW_ALREADY_QUEUED'].includes(result.code)) {
+      if (response.ok && ['REVIEW_QUEUED', 'REVIEW_ALREADY_QUEUED'].includes(result?.code)) {
         closeTopupModal();
         alert(result.code === 'REVIEW_QUEUED'
           ? 'ส่งสลิปเข้าคิวรอแอดมินตรวจแล้ว ดูสถานะได้ในประวัติ Wallet'
@@ -1604,7 +1604,10 @@
         SLIP_NOT_VERIFIED: 'ตรวจสลิปไม่ผ่าน ลองใช้ไฟล์ต้นฉบับจากแอปธนาคาร ถ้ายังไม่ผ่านให้ส่งสลิปเดิมให้แอดมินตรวจ โดยไม่ต้องโอนซ้ำ',
         PLAYER_ACCESS_REQUIRED: 'บัญชีนี้ยังใช้การเติมอัตโนมัติไม่ได้ กรุณาติดต่อแอดมิน',
       };
-      throw new Error(messages[result.code] || 'ยังยืนยันผลการเติมไม่ได้ กรุณาตรวจประวัติ Wallet ก่อนส่งซ้ำ');
+      const code = /^[A-Z][A-Z0-9_]{1,79}$/.test(result?.code || '') ? result.code : 'HTTP_' + response.status;
+      if (!Object.hasOwn(messages, code)) void loadWalletRequests();
+      throw new Error(Object.hasOwn(messages, code) ? messages[code]
+        : 'ยังยืนยันผลการเติมไม่ได้ กรุณาตรวจประวัติ Wallet ก่อนส่งซ้ำ [' + code + ']');
     }
 
     async function submitTopupRequest() {

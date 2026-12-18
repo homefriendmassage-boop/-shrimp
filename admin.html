@@ -1376,7 +1376,14 @@
       try{
         await generalMembershipCall({action:'decide',id,decision});
         await loadGeneralMembershipRequests();
-      }catch(e){alert('ทำรายการไม่สำเร็จ: '+(e instanceof Error?e.message:'UNKNOWN_ERROR'))}
+      } catch (error) {
+        if (error.message === 'ALREADY_PROCESSED') {
+          await loadGeneralMembershipRequests();
+          alert('คำขอสมัครสมาชิกนี้ถูกดำเนินการแล้ว ระบบโหลดคิวล่าสุดให้แล้ว');
+          return;
+        }
+        alert('ทำรายการไม่สำเร็จ: ' + (error instanceof Error ? error.message : 'UNKNOWN_ERROR'));
+      }
     }
 
     async function loadMembershipSummary() {
