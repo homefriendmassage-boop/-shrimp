@@ -6,7 +6,7 @@
   <title>Admin Panel - บ่อตกกุ้ง</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=1"></script>
-  <script src="admin-api-client.js?v=table-operations"></script>
+  <script src="admin-api-client.js?v=staff-table-management"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -268,8 +268,7 @@
       .table-workspace .container { width:100%; max-width:none; padding:8px 12px; }
       .table-workspace .header { margin-bottom:6px; padding-bottom:6px; }
       .table-workspace #adminTabs { margin-bottom:8px !important; }
-      .mc-workspace.table-workspace .admin-shortcuts,
-      .mc-workspace.table-workspace #cardTableManage > details { display:none; }
+      .mc-workspace.table-workspace .admin-shortcuts { display:none; }
       .table-workspace #cardTableManage { padding:10px; }
       .table-workspace #tableWorkspace {
         grid-template-columns:minmax(0,1fr) minmax(300px,28%);
@@ -289,6 +288,8 @@
     #tableGuestPanel .guest-buttons { display:flex; flex-wrap:wrap; gap:6px; }
     #tableGuestPanel .guest-buttons .btn { flex:0 1 auto; min-height:38px; }
     #tableGuestPanel .guest-buttons img { width:22px; height:22px; border-radius:50%; vertical-align:middle; margin-right:6px; }
+    .table-physical-actions { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+    .table-physical-actions[hidden] { display:none; }
     #selectedTableActions { display:flex; flex-wrap:wrap; gap:8px; }
   </style>
   <script src="pull-to-refresh.js?v=1" defer></script>
@@ -567,7 +568,7 @@
           <button class="btn btn-green" id="btnAddTable" style="flex: 1;" onclick="addNewTable()"><i class="fa-solid fa-plus"></i> เพิ่มโต๊ะ</button>
         </div>
         <p style="color:var(--text-muted)">เปิดวงเงินโต๊ะเพื่อให้ผู้เล่นจ่ายทีหลังได้ QR เปลี่ยนทุกวันเวลา 06:00 น.</p>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0">
+        <div class="staff-table-setup-actions" style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0">
           <button type="button" class="btn btn-outline" onclick="createTableRange(this)">สร้างโต๊ะชุด</button>
           <button type="button" class="btn btn-outline" onclick="shareShopFromTables()">แชร์ร้านให้ลูกค้า</button>
           <button class="btn btn-outline hidden" id="boardPasswordSettings" type="button">ตั้งรหัสผ่านจอ MC</button>
@@ -592,6 +593,7 @@
             </div>
             <p id="selectedTableStatus"></p>
             <div id="tableGuestPanel" hidden></div>
+            <div id="physicalTableActions" class="table-physical-actions" hidden></div>
             <div id="selectedTableActions"></div>
             <form id="staffCashBetForm" class="hidden" style="margin-bottom:12px">
               <p id="staffCashBetTitle"></p>
@@ -1171,8 +1173,7 @@
             }
             document.querySelector('.admin-stats-grid').classList.add('hidden');
             document.getElementById('cardRoundControl').querySelector('.card-title').textContent = 'สถานะรอบชั่งกุ้ง';
-            document.getElementById('txtNewTable').parentElement.classList.add('hidden');
-            document.querySelector('button[onclick="createTableRange(this)"]').classList.add('hidden');
+            document.querySelector('.staff-table-setup-actions').classList.add('hidden');
             switchAdminTab('control');
             void fetchAdminDashboard();
             setInterval(fetchAdminDashboard, 3000);
@@ -3028,6 +3029,10 @@
       BET_WHOLE_HUNDREDS: 'ยอดแทงต้องเป็นจำนวนเต็มร้อย เช่น 100, 200 หรือ 1,100 บาท',
       BET_REMOVE_REASON_REQUIRED: 'กรุณาระบุเหตุผลในการลบยอด ไม่เกิน 300 ตัวอักษร',
       TABLE_CLOSED: 'โต๊ะนี้ปิดหรือซ่อนอยู่',
+      TABLE_USED_TODAY: 'โต๊ะนี้มีการใช้งานในวันบัญชีนี้ ลบได้ตั้งแต่ 06:00 น. ของวันถัดไป',
+      TABLE_HAS_PENDING: 'โต๊ะนี้ยังมีบิลรอผลหรือยอดค้าง กรุณาเคลียร์ยอดก่อนลบ',
+      TABLE_NOT_FOUND: 'ไม่พบโต๊ะหรือโต๊ะถูกลบแล้ว',
+      TABLE_MANAGEMENT_UNAVAILABLE: 'ระบบจัดการโต๊ะยังไม่พร้อม กรุณาลองอีกครั้ง',
       TABLE_CREDIT_LIMIT: 'ยอดค้างเกินวงเงินของโต๊ะ',
       CASH_TABLE_PRIOR_DEBT: 'โต๊ะนี้ยังค้างชำระจากรอบก่อน กรุณารับชำระให้ครบก่อนลงยอดใหม่'
     };
@@ -3436,7 +3441,27 @@
       void loadTableHistory();
     });
 
-    document.getElementById('tableFilter').addEventListener('change', renderTableGrid);
+    let hiddenStaffTables = new Set();
+    async function loadHiddenStaffTables() {
+      const shop = currentShopId;
+      try {
+        const { tables } = await _supabase.listHiddenStaffTables();
+        if (shop === currentShopId) hiddenStaffTables = new Set(tables);
+      } catch (error) {
+        if (shop !== currentShopId) return;
+        if (['ADMIN_API_HTTP_404','INVALID_ACTION'].includes(error.message)) {
+          hiddenStaffTables = new Set(tableDesks.filter(row => row.is_hidden && !row.parent_table_no).map(row => row.table_no));
+        } else {
+          hiddenStaffTables = new Set();
+          showAdminApiError(error.message, 'tables:hidden');
+        }
+      }
+      if (shop === currentShopId) renderTableGrid();
+    }
+    document.getElementById('tableFilter').addEventListener('change', event => {
+      if (event.target.value === 'hidden') void loadHiddenStaffTables();
+      else renderTableGrid();
+    });
     document.getElementById('tableBackToGrid').addEventListener('click', () => {
       document.getElementById('tablePicker').scrollIntoView({ block: 'start' });
       document.querySelector('#tableListContainer [aria-pressed="true"]')?.focus({ preventScroll: true });
@@ -3496,7 +3521,7 @@
       const childrenFor = number => tableDesks.filter(row => row.parent_table_no === number && !row.guest_bill_closed);
       const shown = tableDesks.filter(desk => {
         if (desk.parent_table_no) return false;
-        if (filter === 'hidden') return desk.is_hidden;
+        if (filter === 'hidden') return desk.is_hidden && hiddenStaffTables.has(desk.table_no);
         if (desk.is_hidden) return false;
         if (filter === 'open') return desk.is_open && desk.cash_limit != null;
         if (filter === 'closed') return !desk.is_open;
@@ -3525,10 +3550,42 @@
       const desk = children.length ? children.find(row => row.table_no === selectedGuestBill) : physical;
       const heading = document.getElementById('tableDeskTitle');
       heading.textContent = physical
-        ? deskName(physical) + (physical.table_name ? ' · เลขโต๊ะ ' + physical.table_no : '')
+        ? deskName(physical)
           + (desk?.parent_table_no ? ' / ' + deskName(desk) : '')
         : 'เลือกโต๊ะจากผัง';
       document.getElementById('tableBackToGrid').hidden = !physical;
+      const management = document.getElementById('physicalTableActions');
+      const editableTable = (owner || currentUserRole === 'MC') ? physical : null;
+      const managementKey = JSON.stringify([currentShopId, editableTable?.table_no, editableTable?.table_name]);
+      management.hidden = !editableTable;
+      if (management.dataset.key !== managementKey) {
+        management.dataset.key = managementKey;
+        management.replaceChildren();
+        if (editableTable) {
+          const table_no = editableTable.table_no;
+          management.append(button('แก้ชื่อโต๊ะ', async () => {
+            const name = prompt('ชื่อโต๊ะ (เว้นว่างเพื่อใช้หมายเลขโต๊ะ)', editableTable.table_name || '');
+            if (name === null) return;
+            if (name.trim().length > 40) return alert('ชื่อโต๊ะต้องไม่เกิน 40 ตัวอักษร');
+            if (currentUserRole === 'MC') {
+              await _supabase.manageStaffTable({ table_no, operation: 'rename', name });
+            } else {
+              await _supabase.from('tables').update({ table_name: name.trim() || null })
+                .eq('shop_id', currentShopId).eq('table_no', table_no);
+            }
+            await loadTableList();
+          }), button('ลบโต๊ะ', async () => {
+            if (!confirm('ลบ ' + deskName(editableTable) + ' ออกจากผังโต๊ะ?')) return;
+            await _supabase.manageStaffTable({ table_no, operation: 'remove' });
+            hiddenStaffTables.delete(table_no);
+            if (selectedTable === table_no) {
+              selectedTable = null;
+              selectedGuestBill = null;
+            }
+            await loadTableList();
+          }));
+        }
+      }
       const canReviewHistory = canCorrectCashBets() || currentUserRole === 'Operator';
       setTableHistoryDesk(canReviewHistory ? physical?.table_no : null);
       const billStatuses = new Map(children.map(child => {
@@ -3676,13 +3733,6 @@
         await _supabase.from('tables').update(values).eq('shop_id', currentShopId).eq('table_no', desk.table_no);
         await loadTableList();
       };
-      if (owner && !desk.parent_table_no) actions.append(button('แก้ชื่อ', async () => {
-        const name = prompt('ชื่อโต๊ะ (เว้นว่างเพื่อใช้หมายเลขโต๊ะ)', desk.table_name || '');
-        if (name !== null) {
-          if (name.trim().length > 40) return alert('ชื่อโต๊ะต้องไม่เกิน 40 ตัวอักษร');
-          await update({ table_name: name.trim() || null });
-        }
-      }));
       if (owner && !desk.parent_table_no) actions.append(button(desk.is_hidden ? 'แสดงโต๊ะ' : 'ซ่อนโต๊ะ', () =>
         update(desk.is_hidden ? { is_hidden: false } : { is_hidden: true, is_open: false })));
       if (!desk.is_hidden) {
@@ -3734,9 +3784,20 @@
       if (button.disabled) return;
       button.disabled = true;
       try {
-        const { data } = await _supabase.from('tables')
-          .insert([{ shop_id: currentShopId, table_no: tableNo, credit: 0 }]).select('table_no');
-        if (!data?.some(row => row.table_no === tableNo)) throw new Error('TABLE_INSERT_NOT_CONFIRMED');
+        let cash_limit;
+        if (currentUserRole === 'MC') {
+          const limit = prompt('วงเงินสดสำหรับโต๊ะใหม่ (บาท)');
+          if (limit === null) return;
+          cash_limit = limit.trim();
+          if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(cash_limit) || Number(cash_limit) <= 0) {
+            return alert('กรอกวงเงินมากกว่า 0');
+          }
+          await _supabase.manageStaffTable({ table_no: tableNo, operation: 'add', cash_limit });
+        } else {
+          const { data } = await _supabase.from('tables')
+            .insert([{ shop_id: currentShopId, table_no: tableNo, credit: 0 }]).select('table_no');
+          if (!data?.some(row => row.table_no === tableNo)) throw new Error('TABLE_INSERT_NOT_CONFIRMED');
+        }
         input.value = '';
         await loadTableList();
       } catch (error) {

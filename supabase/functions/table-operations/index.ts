@@ -30,8 +30,8 @@ export function makeTableOperations({ env, fetcher = fetch, createDb = createCli
     if (!input || typeof input !== 'object' || Array.isArray(input)) return fail('INVALID_JSON');
     const { action, shop_id: shop, table_no: table, day } = input;
     if (typeof shop !== 'string' || !/^[\w-]{1,80}$/.test(shop) ||
-        typeof table !== 'string' || !/^\d{1,8}$/.test(table)) return fail('TABLE_INVALID');
-    if (!['history','mc_correction'].includes(action)) return fail('INVALID_ACTION');
+        (action !== 'hidden_tables' && (typeof table !== 'string' || !/^\d{1,8}$/.test(table)))) return fail('TABLE_INVALID');
+    if (!['history','mc_correction','manage_table','hidden_tables'].includes(action)) return fail('INVALID_ACTION');
     if (action === 'history') {
       if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return fail('TABLE_DATE_INVALID');
       const date = new Date(day + 'T00:00:00Z');
@@ -51,7 +51,12 @@ export function makeTableOperations({ env, fetcher = fetch, createDb = createCli
         return access.status === 401 || access.status === 403
           ? fail(identity?.code || 'ADMIN_REQUIRED', access.status) : fail('TABLE_ACCESS_UNAVAILABLE', 503);
       }
-      const roles = action === 'history' ? ['Admin','Superadmin','Cashier','Operator'] : ['MC'];
+      const roles = {
+        history: ['Admin','Superadmin','Cashier','Operator'],
+        mc_correction: ['MC'],
+        manage_table: ['Admin','Superadmin','MC'],
+        hidden_tables: ['Admin','Superadmin','Cashier','Operator','MC'],
+      }[action];
       if (staff?.shop_id !== shop || staff.status !== 'Active' || !roles.includes(staff.role) || !staff.uid) {
         return fail('ADMIN_REQUIRED', 403);
       }
@@ -59,6 +64,25 @@ export function makeTableOperations({ env, fetcher = fetch, createDb = createCli
       if (action === 'history') {
         const { data, error } = await db.rpc('cash_table_history', { p_shop: shop, p_table: table, p_day: day });
         return error ? fail('TABLE_HISTORY_UNAVAILABLE', 500) : reply({ ok: true, entries: data });
+      }
+      if (action === 'hidden_tables') {
+        const { data, error } = await db.from('tables').select('table_no').eq('shop_id', shop)
+          .eq('is_hidden', true).is('archived_at', null).is('parent_table_no', null);
+        return error ? fail('TABLE_MANAGEMENT_UNAVAILABLE', 500) : reply({ ok: true, tables: data.map(row => row.table_no) });
+      }
+      if (action === 'manage_table') {
+        const { operation, name, cash_limit } = input;
+        if (!['add','rename','remove'].includes(operation) ||
+            (name != null && (typeof name !== 'string' || name.trim().length > 40)) ||
+            (cash_limit != null && (operation !== 'add' || typeof cash_limit !== 'string' ||
+              !/^\d{1,9}(?:\.\d{1,2})?$/.test(cash_limit) || Number(cash_limit) <= 0))) return fail('TABLE_INVALID');
+        const { data, error } = await db.rpc('manage_staff_table', {
+          p_shop: shop, p_actor: staff.uid, p_table: table, p_operation: operation,
+          p_name: name?.trim() || null, p_limit: cash_limit ?? null,
+        });
+        if (error) return fail('TABLE_MANAGEMENT_UNAVAILABLE', 500);
+        if (data !== 'OK') return fail(data || 'TABLE_MANAGEMENT_UNAVAILABLE', data === 'ADMIN_REQUIRED' ? 403 : 409);
+        return reply({ ok: true });
       }
       const { operation, request_id, bet_id, round_id, reason, side, expected_side, expected_amount } = input;
       if (!['move','remove'].includes(operation) || typeof request_id !== 'string' || !uuid.test(request_id) ||

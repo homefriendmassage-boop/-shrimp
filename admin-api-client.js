@@ -84,6 +84,8 @@ function createAdminApiClient(config, getShopId) {
     bankerPayout: details => call({ action: 'banker_payout', ...details }),
     openRound: () => call({ action: 'round_open' }),
     finalizeRound: (roundId, weight) => call({ action: 'round_finalize', round_id: roundId, weight }),
+    manageStaffTable: details => call({ ...details, action: 'manage_table' }, 'table-operations'),
+    listHiddenStaffTables: () => call({ action: 'hidden_tables' }, 'table-operations'),
     tableCashHistory: (table, day) => call({ action: 'history', table_no: table, day }, 'table-operations'),
     tableRoundSummary: roundId => call({ action: 'table_round_summary', round_id: roundId }),
     beginRoundSettlement: (roundId, weight, resolver) => call({
