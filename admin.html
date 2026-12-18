@@ -3039,7 +3039,7 @@
           preferredRound: tableRound?.status === 'Ended' ? tableRound.id : undefined,
         });
       } catch (error) {
-        if (!['TABLE_PAYMENT_HTTP_404','TABLE_PAYMENT_NOT_INSTALLED','NOT_FOUND'].includes(error.message)) {
+        if (!['TABLE_PAYMENT_HTTP_404','TABLE_PAYMENT_NOT_INSTALLED','TABLE_PAYMENT_UNAVAILABLE','NOT_FOUND'].includes(error.message)) {
           alert(tablePaymentsUi.message(error));
           return;
         }
