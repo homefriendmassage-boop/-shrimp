@@ -3001,12 +3001,17 @@
       if (value === null) return;
       if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(value.trim())) return alert('กรุณากรอกวงเงินให้ถูกต้อง');
       try {
-        await _supabase.from('tables').update({ cash_limit: Number(value) || null })
-          .eq('shop_id', currentShopId).eq('table_no', table);
+        if (currentUserRole === 'MC') {
+          await _supabase.manageStaffTable({ table_no: table, operation: 'set_limit',
+            cash_limit: Number(value) > 0 ? value.trim() : null });
+        } else {
+          await _supabase.from('tables').update({ cash_limit: Number(value) || null })
+            .eq('shop_id', currentShopId).eq('table_no', table);
+        }
         await loadTableList();
       } catch (error) {
         alert(error.message === 'CASH_TABLE_OPEN_BALANCE'
-          ? 'กรุณาเคลียร์ยอดและรอบที่ค้างก่อนปิดโหมดเงินสด' : 'บันทึกวงเงินไม่สำเร็จ');
+          ? 'กรุณาเคลียร์ยอดและรอบที่ค้างก่อนปิดโหมดเงินสด' : tableBetErrors[error.message] || 'บันทึกวงเงินไม่สำเร็จ');
       }
     }
 
@@ -3032,7 +3037,9 @@
       TABLE_USED_TODAY: 'โต๊ะนี้มีการใช้งานในวันบัญชีนี้ ลบได้ตั้งแต่ 06:00 น. ของวันถัดไป',
       TABLE_HAS_PENDING: 'โต๊ะนี้ยังมีบิลรอผลหรือยอดค้าง กรุณาเคลียร์ยอดก่อนลบ',
       TABLE_NOT_FOUND: 'ไม่พบโต๊ะหรือโต๊ะถูกลบแล้ว',
-      TABLE_MANAGEMENT_UNAVAILABLE: 'ระบบจัดการโต๊ะยังไม่พร้อม กรุณาลองอีกครั้ง',
+      TABLE_MANAGEMENT_UNAVAILABLE: 'ระบบจัดการโต๊ะยังไม่พร้อม กรุณาตรวจ Logs ของ table-operations',
+      TABLE_MANAGEMENT_SQL_REQUIRED: 'ยังไม่ได้ติดตั้ง SQL จัดการโต๊ะใน Supabase',
+      TABLE_MANAGEMENT_PERMISSION: 'ระบบไม่มีสิทธิ์อ่านข้อมูลตรวจสอบโต๊ะ กรุณาอัปเดต SQL จัดการโต๊ะ',
       TABLE_CREDIT_LIMIT: 'ยอดค้างเกินวงเงินของโต๊ะ',
       CASH_TABLE_PRIOR_DEBT: 'โต๊ะนี้ยังค้างชำระจากรอบก่อน กรุณารับชำระให้ครบก่อนลงยอดใหม่'
     };
@@ -3556,7 +3563,8 @@
       document.getElementById('tableBackToGrid').hidden = !physical;
       const management = document.getElementById('physicalTableActions');
       const editableTable = (owner || currentUserRole === 'MC') ? physical : null;
-      const managementKey = JSON.stringify([currentShopId, editableTable?.table_no, editableTable?.table_name]);
+      const managementKey = JSON.stringify([currentShopId, editableTable?.table_no, editableTable?.table_name,
+        editableTable?.is_open, editableTable?.is_hidden, editableTable?.cash_limit]);
       management.hidden = !editableTable;
       if (management.dataset.key !== managementKey) {
         management.dataset.key = managementKey;
@@ -3584,6 +3592,20 @@
             }
             await loadTableList();
           }));
+          if (currentUserRole === 'MC') {
+            const stateKey = editableTable.is_hidden ? 'show' : 'hide';
+            const openKey = editableTable.is_open ? 'close' : 'open';
+            const manage = async operation => {
+              await _supabase.manageStaffTable({ table_no, operation });
+              if (operation === 'show') hiddenStaffTables.delete(table_no);
+              await loadTableList();
+            };
+            management.append(button(editableTable.is_hidden ? 'แสดงโต๊ะ' : 'ซ่อนโต๊ะ', () => manage(stateKey)));
+            if (!editableTable.is_hidden) {
+              management.append(button(editableTable.is_open ? 'ปิดรับยอด' : 'เปิดรับยอด', () => manage(openKey)),
+                button('วงเงินสด', () => setCashTableLimit(table_no, editableTable.cash_limit)));
+            }
+          }
         }
       }
       const canReviewHistory = canCorrectCashBets() || currentUserRole === 'Operator';

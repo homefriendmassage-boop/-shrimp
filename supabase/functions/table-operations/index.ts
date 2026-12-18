@@ -72,15 +72,21 @@ export function makeTableOperations({ env, fetcher = fetch, createDb = createCli
       }
       if (action === 'manage_table') {
         const { operation, name, cash_limit } = input;
-        if (!['add','rename','remove'].includes(operation) ||
+        if (!['add','rename','remove','hide','show','open','close','set_limit'].includes(operation) ||
             (name != null && (typeof name !== 'string' || name.trim().length > 40)) ||
-            (cash_limit != null && (operation !== 'add' || typeof cash_limit !== 'string' ||
+            (cash_limit != null && (!['add','set_limit'].includes(operation) || typeof cash_limit !== 'string' ||
               !/^\d{1,9}(?:\.\d{1,2})?$/.test(cash_limit) || Number(cash_limit) <= 0))) return fail('TABLE_INVALID');
         const { data, error } = await db.rpc('manage_staff_table', {
           p_shop: shop, p_actor: staff.uid, p_table: table, p_operation: operation,
           p_name: name?.trim() || null, p_limit: cash_limit ?? null,
         });
-        if (error) return fail('TABLE_MANAGEMENT_UNAVAILABLE', 500);
+        if (error) {
+          console.error('manage_staff_table failed', { operation, code: error.code });
+          if (error.code === 'PGRST202' || error.code === '42883') return fail('TABLE_MANAGEMENT_SQL_REQUIRED', 503);
+          if (error.code === '42501') return fail('TABLE_MANAGEMENT_PERMISSION', 500);
+          if (error.message === 'CASH_TABLE_OPEN_BALANCE') return fail('CASH_TABLE_OPEN_BALANCE', 409);
+          return fail('TABLE_MANAGEMENT_UNAVAILABLE', 500);
+        }
         if (data !== 'OK') return fail(data || 'TABLE_MANAGEMENT_UNAVAILABLE', data === 'ADMIN_REQUIRED' ? 403 : 409);
         return reply({ ok: true });
       }
