@@ -812,6 +812,15 @@
     const ownerNoticeStatus = document.getElementById('retryOwnerNoticeResult');
     ownerNoticeButton.onclick = () => syncOwnerNotice(ownerNoticeButton, ownerNoticeStatus, 'retry_notice');
 
+    function showPlayerAdminLink(id, label = 'สลับไปหน้า Admin') {
+      const link = document.getElementById(id);
+      const url = new URL('https://liff.line.me/' + APP_CONFIG.LIFF_ID_ADMIN);
+      url.searchParams.set('shop', currentShopId);
+      link.href = url.href;
+      link.textContent = label;
+      link.classList.remove('hidden');
+    }
+
     function openStaffWorkspace(shopId, dashboard = false) {
       const url = new URL('https://liff.line.me/' + APP_CONFIG.LIFF_ID_ADMIN);
       url.searchParams.set('shop', shopId);
@@ -896,19 +905,16 @@
           currentShopId = result.shop_id;
           updatePlayerPageTitle();
         }
+        if (result.staff && result.state !== 'Approved') {
+          showMembershipGate('บัญชีนี้มีสิทธิ์เข้าหลังบ้านร้าน', result.member_id);
+          showPlayerAdminLink('staffAdminLink');
+          return;
+        }
         if (useShopLogin && !nativeShopLiff && result.state !== 'Approved') {
           showShopLoginFallback('กรุณาตรวจสถานะหรือสมัครสมาชิกผ่านทางเข้าสมาชิกของร้าน', result.member_id);
           return;
         }
-        if (result.staff && !result.state) {
-          window.location.replace('admin.html?shop=' + encodeURIComponent(currentShopId));
-          return;
-        }
-        if (result.staff) {
-          const adminLink = document.getElementById('switchToAdmin');
-          adminLink.href = 'https://liff.line.me/' + APP_CONFIG.LIFF_ID_ADMIN + '?shop=' + encodeURIComponent(currentShopId);
-          adminLink.classList.remove('hidden');
-        }
+        if (result.staff) showPlayerAdminLink('switchToAdmin');
         if (!useShopLogin && ['Pending', 'Approved'].includes(result.state)) {
           mountShopOaLink(document.getElementById('oaLink'), currentShopId);
         }
@@ -960,7 +966,8 @@
       } catch (error) {
         if (useShopLogin && error.message === 'OA_ACCOUNT_NOT_LINKED') {
           if (nativeShopLiff) showNativeSignup(referralMemberId);
-          else showShopLoginFallback('บัญชี LINE นี้ยังไม่ได้ผูกกับสมาชิกของบ่อทดสอบ2');
+          else showShopLoginFallback('บัญชี LINE นี้ยังไม่ได้ผูกกับสมาชิกของร้าน');
+          showPlayerAdminLink('staffAdminLink', 'เจ้าของร้านหรือพนักงาน · เข้าหลังบ้าน');
           return;
         }
         showMembershipGate('ตรวจสอบบัญชีไม่สำเร็จ กรุณาเปิดหน้าใหม่ [' + error.message + ']', null);
