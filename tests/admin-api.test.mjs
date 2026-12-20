@@ -557,7 +557,7 @@ test('daily report labels cash movements separately from wallet credit and perfo
     assert.equal(rows.get('ค่าน้ำสุทธิก่อนค่าคอมและค่าใช้จ่าย'), '+฿110');
     assert.equal(rows.get('ค่าแนะนำที่เข้าโบนัส'), '−฿15');
     assert.equal(rows.get('ค่าน้ำหลังหักค่าแนะนำ ก่อนค่าใช้จ่าย'), '+฿95');
-    assert.equal(rows.get('เงินสดสุทธิจากโต๊ะ'), '+฿130');
+    assert.equal(rows.get('ยอดชำระโต๊ะสุทธิทุกวิธี'), '+฿130');
     assert.equal(rows.get('เพิ่มเครดิตสมาชิก'), '+฿900');
     assert.equal(rows.get('เครดิตลูกค้าคงเหลือ (หนี้สินร้าน)'), '฿652.5');
   });

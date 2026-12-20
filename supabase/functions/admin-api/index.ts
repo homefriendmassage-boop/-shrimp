@@ -283,11 +283,11 @@ export function dailyFinanceFlex(day, shopName, data, preparedBy) {
       row(data.coverage?.settled_bills ? 'ผลสุทธิรวมหลังหักค่าแนะนำ' : 'ค่าน้ำหลังหักค่าแนะนำ ก่อนค่าใช้จ่าย', signedMoney(margin - referral), movementColor(margin - referral), true),
     ]),
     section('การเงินบ่อ', [
-      row('รับเงินสดจากโต๊ะ', signedMoney(Number(data.cash_in)), color.green),
-      row('จ่ายเงินสดให้โต๊ะ', signedMoney(-Number(data.cash_out)), color.red),
+      row('รับชำระโต๊ะทุกวิธี', signedMoney(Number(data.cash_in)), color.green),
+      row('จ่ายให้โต๊ะทุกวิธี', signedMoney(-Number(data.cash_out)), color.red),
       row('ค่าบริการถอนโบนัส (รายได้ร้าน)', signedMoney(bonusFee), movementColor(bonusFee)),
       row('โอนจ่ายโบนัส', money(data.bonus_withdrawn ?? 0)),
-      row('เงินสดสุทธิจากโต๊ะ', signedMoney(netCash), movementColor(netCash), true),
+      row('ยอดชำระโต๊ะสุทธิทุกวิธี', signedMoney(netCash), movementColor(netCash), true),
       row('เพิ่มเครดิตสมาชิก', signedMoney(Number(data.credit_in)), color.green),
       row('ลดเครดิตสมาชิก', signedMoney(-Number(data.credit_out)), color.red),
       row('เพิ่ม / ลดเครดิตโต๊ะเดิม', money(data.table_credit_in) + ' / ' + money(data.table_credit_out)),
@@ -322,6 +322,18 @@ export function dailyFinanceFlex(day, shopName, data, preparedBy) {
       row('ยอดบิลยกเลิก', money(data.cancelled)),
     ]),
   ];
+  const handover = data.coverage?.handover;
+  if (handover) {
+    const cash = Number(handover.cash_in) - Number(handover.cash_out);
+    sections.push(section('กระทบยอดส่งเงิน', [
+      row('รับสด / จ่ายสดที่ระบุวิธี', money(handover.cash_in) + ' / ' + money(handover.cash_out)),
+      row('เงินสดสุทธิที่ระบุวิธี', signedMoney(cash), movementColor(cash), true),
+      row('โอนรับโต๊ะ / โอนจ่ายโต๊ะ', money(handover.transfer_in) + ' / ' + money(handover.transfer_out)),
+      row('พนักงานสำรองจ่าย', money(handover.staff_advance)),
+      row('เติม Wallet ผ่านสลิปอัตโนมัติ', money(handover.verified_wallet_topups)),
+      row('รับ / จ่ายที่ไม่ระบุวิธี', money(handover.unknown_in) + ' / ' + money(handover.unknown_out), color.amber),
+    ]));
+  }
   if (Number(data.unclassified_bills) > 0) {
     sections[5].contents.push(row('บิลเดิมที่ไม่ระบุช่องทาง', count(data.unclassified_bills, 'บิล'), color.amber));
   }
@@ -1735,6 +1747,19 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             ...result.data, coverage: coverage.data, customer_wallet_liability: audit.data.total,
             wallet_as_of: audit.data.as_of, wallet_count: audit.data.count, wallet_codes: codes,
           }, staff.data.display_name));
+          const amount = value => '฿' + Number(value).toLocaleString('th-TH');
+          const header = 'ยอดเล่น / ค่าน้ำสุทธิรายรอบ · ' + input.day;
+          let text = header;
+          for (const row of coverage.data?.rounds ?? []) {
+            const line = row.round_id + ' · Wallet ' + amount(row.wallet_stake) + ' / ' + amount(row.wallet_fee)
+              + ' · โต๊ะ ' + amount(row.table_stake) + ' / ' + amount(row.table_fee);
+            if (text.length + line.length + 1 > 4500) {
+              reports.push({ type: 'text', text });
+              text = header;
+            }
+            text += '\n' + line;
+          }
+          if (text !== header) reports.push({ type: 'text', text });
         }
         for (let i = 0; i < reports.length; i += 5) {
           const retryKey = i === 0 ? input.delivery_id : input.delivery_id.slice(0, 24) +

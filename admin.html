@@ -1935,15 +1935,97 @@
     // รายงานผล & พิมพ์
     // ==========================================
     let cachedReportData = {}; 
+    let dailyCoverageSnapshot;
+
+    function cashierReportLines(coverage) {
+      const totals = coverage.channels;
+      const h = coverage.handover;
+      return [
+        'ค่าน้ำสุทธิ Wallet ' + tableMoney(totals.wallet.net_fee) + ' · โต๊ะ ' + tableMoney(totals.table.net_fee)
+          + ' · รวม ' + tableMoney(coverage.total_net_fee),
+        ...(h ? [
+          'เงินสดสุทธิที่ระบุวิธีแล้ว ' + tableMoney(Number(h.cash_in) - Number(h.cash_out))
+            + ' · รับ ' + tableMoney(h.cash_in) + ' · จ่าย ' + tableMoney(h.cash_out),
+          'โอนรับชำระโต๊ะ ' + tableMoney(h.transfer_in) + ' · โอนจ่ายให้โต๊ะ ' + tableMoney(h.transfer_out),
+          'พนักงานสำรองจ่าย ' + tableMoney(h.staff_advance) + ' · เติม Wallet ตรวจสลิปอัตโนมัติ ' + tableMoney(h.verified_wallet_topups),
+          'ยังไม่ระบุวิธีรับ ' + tableMoney(h.unknown_in) + ' · จ่าย ' + tableMoney(h.unknown_out),
+        ] : []),
+      ];
+    }
+
+    function renderCashierBreakdown(view, coverage) {
+      const heading = document.createElement('h4');
+      heading.textContent = 'กระทบยอดส่งเงิน';
+      view.append(heading);
+      for (const text of cashierReportLines(coverage)) {
+        const line = document.createElement('p');
+        line.textContent = text;
+        view.append(line);
+      }
+      if (!coverage.handover) {
+        const notice = document.createElement('p');
+        notice.textContent = 'ยอดแยกวิธีรับ–จ่ายยังไม่พร้อม';
+        view.append(notice);
+      }
+      if (coverage.handover) {
+        const h = coverage.handover;
+        const field = document.createElement('label');
+        field.textContent = 'เงินสดนับจริงสำหรับส่ง (หลังแยกเงินทอน)';
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.min = '0';
+        input.step = '0.01';
+        input.inputMode = 'decimal';
+        input.className = 'form-control';
+        field.append(input);
+        const result = document.createElement('p');
+        input.addEventListener('input', () => {
+          dailyCoverageSnapshot.countedCash = input.value !== '' && input.validity.valid ? Number(input.value) : null;
+          result.textContent = dailyCoverageSnapshot.countedCash == null ? '' :
+            'ผลต่างจากเงินสดสุทธิที่ระบุวิธีแล้ว ' + tableMoney(Math.round(
+              (dailyCoverageSnapshot.countedCash - Number(h.cash_in) + Number(h.cash_out)) * 100) / 100);
+        });
+        view.append(field, result);
+      }
+      if (!coverage.rounds?.length) return;
+      const table = document.createElement('table');
+      table.style.minWidth = '560px';
+      const caption = table.createCaption();
+      caption.textContent = 'ยอดเล่นที่ตัดผลและค่าน้ำสุทธิตามรอบ';
+      const header = table.createTHead().insertRow();
+      for (const label of ['รอบ', 'ยอดเล่น Wallet', 'ค่าน้ำ Wallet', 'ยอดเล่นโต๊ะ', 'ค่าน้ำโต๊ะ']) {
+        const cell = document.createElement('th');
+        cell.scope = 'col';
+        cell.textContent = label;
+        header.append(cell);
+      }
+      const body = table.createTBody();
+      for (const row of coverage.rounds) {
+        const line = body.insertRow();
+        for (const value of [row.round_id, ...['wallet_stake','wallet_fee','table_stake','table_fee'].map(key => tableMoney(row[key]))]) {
+          line.insertCell().textContent = value;
+        }
+      }
+      const scroll = document.createElement('div');
+      scroll.style.overflowX = 'auto';
+      scroll.append(table);
+      view.append(scroll);
+    }
+
     async function loadDailyCoverageReport(day) {
       const view = document.getElementById('dailyCoverageReport');
+      dailyCoverageSnapshot = null;
       view.textContent = 'กำลังโหลด…';
       try {
         const { coverage } = await _supabase.coverageReport(day);
         if (document.getElementById('repDateSelector').value !== day) return;
         view.replaceChildren();
+        dailyCoverageSnapshot = { day, coverage, countedCash: null };
+        renderCashierBreakdown(view, coverage);
         if (!coverage.settled_bills) {
-          view.textContent = 'ยังไม่มีบิลที่ตัดผลตามกติกาใหม่ในวันนี้';
+          const empty = document.createElement('p');
+          empty.textContent = 'ยังไม่มีบิลที่ตัดผลในวันนี้';
+          view.append(empty);
           return;
         }
         for (const [key, title] of [['wallet','Wallet'], ['table','บนโต๊ะ']]) {
@@ -2397,15 +2479,31 @@
       if (currentUserRole === 'Cashier') {
         const report = cachedReportData;
         if (!day || report.day !== day || !report.cashRows) return alert('กรุณารอให้รายงานของวันที่เลือกโหลดเสร็จ');
+        const snapshot = dailyCoverageSnapshot?.day === day ? dailyCoverageSnapshot : null;
+        const { coverage, countedCash } = snapshot ?? {};
         const text = [
           'รายงาน ' + (adminShopName || currentShopId) + ' · ' + day,
           'จบ ' + report.roundTotal + ' รอบ · คู่ ' + report.roundEven + ' · คี่ ' + report.roundOdd,
           'ยอดลง ' + tableMoney(report.grossBet) + ' · ยอดจ่ายตามผล ' + tableMoney(report.payout),
-          'ฝาก ' + tableMoney(report.totalDep) + ' · ถอน ' + tableMoney(report.totalWd),
+          ...(coverage ? cashierReportLines(coverage) : []),
+          ...(coverage?.handover ? [] : ['ยอดรับ–จ่ายแยกวิธีไม่พร้อม กรุณากระทบเงินสดและบัญชีธนาคารก่อนส่งเงิน']),
+          ...(countedCash == null ? [] : [
+            'เงินสดนับจริง ' + tableMoney(countedCash) + ' · ผลต่าง ' + tableMoney(Math.round(
+              (countedCash - Number(coverage.handover.cash_in) + Number(coverage.handover.cash_out)) * 100) / 100),
+          ]),
+          ...(coverage?.rounds?.length ? ['แต่ละรอบ · ยอดเล่น / ค่าน้ำสุทธิ', ...coverage.rounds.map(row =>
+            row.round_id + ' · Wallet ' + tableMoney(row.wallet_stake) + ' / ' + tableMoney(row.wallet_fee)
+            + ' · โต๊ะ ' + tableMoney(row.table_stake) + ' / ' + tableMoney(row.table_fee))] : []),
         ].join('\n');
-        if (liff.isApiAvailable('shareTargetPicker')) {
+        const messages = [];
+        for (const line of text.split('\n')) {
+          const last = messages.at(-1);
+          if (last && last.text.length + line.length + 1 <= 4500) last.text += '\n' + line;
+          else messages.push({ type: 'text', text: line });
+        }
+        if (messages.length <= 5 && liff.isApiAvailable('shareTargetPicker')) {
           button.disabled = true;
-          try { await liff.shareTargetPicker([{ type: 'text', text }]); }
+          try { await liff.shareTargetPicker(messages); }
           catch { prompt('คัดลอกรายงานเพื่อส่งใน LINE', text); }
           finally { button.disabled = false; }
         } else prompt('คัดลอกรายงานเพื่อส่งใน LINE', text);
