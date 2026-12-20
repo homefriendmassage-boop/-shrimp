@@ -1,14 +1,16 @@
-function createTablePaymentsUi({ config, shopId, ledgerChanged }) {
+function createTablePaymentsUi({ config, shopId, ledgerChanged, loadEndedRoundsForDay }) {
   const dialog = document.getElementById('tablePaymentDialog');
   const paymentForm = document.getElementById('tablePaymentForm');
   const allocations = document.getElementById('tablePaymentAllocations');
   const receipt = document.getElementById('tablePaymentProof');
   const camera = document.getElementById('tablePaymentCamera');
+  const slipPreview = document.getElementById('tablePaymentSlipPreview');
   const rounds = document.getElementById('tablePaymentRound');
   const method = document.getElementById('tablePaymentMethod');
   const status = document.getElementById('tablePaymentStatus');
   const qr = document.getElementById('tablePaymentQr');
   const report = document.getElementById('tablePaymentReport');
+  const reportDay = document.getElementById('tablePaymentReportDay');
   const reportRound = document.getElementById('tablePaymentReportRound');
   const reportRows = document.getElementById('tablePaymentReportRows');
   const reportStatus = document.getElementById('tablePaymentReportStatus');
@@ -35,7 +37,7 @@ function createTablePaymentsUi({ config, shopId, ledgerChanged }) {
   let opened;
   let retry;
   let reportRequest = 0;
-  let previousReportRound = '';
+  let previousReportDay = '';
   let reimbursement;
   let updating = false;
   let opening = false;
@@ -96,9 +98,11 @@ function createTablePaymentsUi({ config, shopId, ledgerChanged }) {
     opened = { parent, direction, profile:setup.profile };
     retry = null;
     paymentForm.reset();
+    previewPaymentSlip(receipt, slipPreview);
     status.textContent = '';
+    const directionLabel = direction === 'deposit' ? 'รับจากลูกค้า' : 'จ่ายให้ลูกค้า';
     document.getElementById('tablePaymentTitle').textContent =
-      (direction === 'deposit' ? 'รับจากลูกค้า' : 'จ่ายให้ลูกค้า') + ' · ' + (parent.table_name || 'โต๊ะ '+parent.table_no);
+      directionLabel + ' · ' + (parent.table_name || 'โต๊ะ '+parent.table_no);
     replaceRounds(rounds,setup.rounds,preferredRound);
     method.options[2].hidden = direction === 'deposit';
     method.options[2].disabled = direction === 'deposit';
@@ -108,7 +112,7 @@ function createTablePaymentsUi({ config, shopId, ledgerChanged }) {
       const label = document.createElement('label');
       const pending = Math.abs(Number(row.credit));
       label.textContent = (row.table_name || (row.parent_table_no ? 'บิล '+row.table_no : 'โต๊ะ '+row.table_no))
-        + ' · ค้าง ' + baht(cents(pending));
+        + ' · ' + directionLabel + ' ' + baht(cents(pending));
       const field = document.createElement('input');
       field.type='number'; field.min='0'; field.max=String(pending); field.step='0.01';
       field.inputMode='decimal'; field.className='form-control'; field.dataset.table=row.table_no;
@@ -129,8 +133,18 @@ function createTablePaymentsUi({ config, shopId, ledgerChanged }) {
   document.getElementById('tablePaymentClearAmounts').onclick = () => setAmounts(false);
   allocations.addEventListener('input',updatePayment);
   method.addEventListener('change',updatePayment);
-  receipt.addEventListener('change',()=>{if(receipt.files[0]) camera.value='';});
-  camera.addEventListener('change',()=>{if(camera.files[0]) receipt.value='';});
+  receipt.addEventListener('change', () => {
+    if (receipt.files[0]) camera.value = '';
+    previewPaymentSlip(receipt.files[0] ? receipt : camera, slipPreview);
+  });
+  camera.addEventListener('change', () => {
+    if (camera.files[0]) receipt.value = '';
+    previewPaymentSlip(camera.files[0] ? camera : receipt, slipPreview);
+  });
+  dialog.addEventListener('close', () => {
+    paymentForm.reset();
+    previewPaymentSlip(receipt, slipPreview);
+  });
   document.getElementById('tablePaymentDismiss').onclick = () => { if (!updating) dialog.close(); };
   dialog.addEventListener('cancel',event=>{if(updating) event.preventDefault();});
   paymentForm.addEventListener('submit',async event=>{
@@ -224,18 +238,29 @@ function createTablePaymentsUi({ config, shopId, ledgerChanged }) {
 
   async function loadReport() {
     const requestId=++reportRequest;
+    const day = reportDay.value || shopAccountingDay();
+    const selected = previousReportDay === day ? reportRound.value : '';
+    document.getElementById('tablePaymentReportDayLabel').textContent = 'แสดงรอบวันที่ ' + day;
     reportStatus.textContent='กำลังโหลด…';
+    reportRound.disabled = true;
+    reportRows.replaceChildren();
+    document.getElementById('tablePaymentReportImage').hidden = true;
     try {
-      const selected=reportRound.value || previousReportRound;
-      let data=await request('report',{round_id:selected});
+      const rounds = await loadEndedRoundsForDay(day);
       if (requestId!==reportRequest) return;
-      replaceRounds(reportRound,data.rounds || [],selected);
-      if (reportRound.value && reportRound.value!==selected) data=await request('report',{round_id:reportRound.value});
+      replaceRounds(reportRound, rounds, selected);
+      previousReportDay = day;
+      if (!reportRound.value) {
+        reportStatus.textContent = 'ยังไม่มีรอบที่ตัดผลแล้วในวันที่เลือก';
+        return;
+      }
+      reportRound.disabled = false;
+      const round = reportRound.value;
+      const data = await request('report', { round_id: round });
       if (requestId!==reportRequest) return;
-      const round=reportRound.value;
-      previousReportRound=round;
-      reportRows.replaceChildren();
-      const pending=data.entries.filter(e=>e.status==='pending' || (e.status==='posted' && e.method==='advance' && !e.reimbursed_at));
+      const dayRounds = new Set(rounds.map(item => item.round_id));
+      const pending = data.entries.filter(e => dayRounds.has(e.round_id) &&
+        (e.status === 'pending' || (e.status === 'posted' && e.method === 'advance' && !e.reimbursed_at)));
       if (pending.length) {
         const title=document.createElement('h3'); title.textContent='รอตรวจสลิปและรอเบิกคืน';
         const list=document.createElement('ul');
@@ -308,6 +333,11 @@ function createTablePaymentsUi({ config, shopId, ledgerChanged }) {
     } catch (error) { reportStatus.textContent=message(error); }
   });
   report.addEventListener('toggle',()=>{if(report.open) void loadReport();});
+  reportDay.addEventListener('change', loadReport);
+  document.getElementById('tablePaymentReportToday').onclick = () => {
+    reportDay.value = '';
+    void loadReport();
+  };
   reportRound.addEventListener('change',loadReport);
   document.getElementById('tablePaymentReportReload').onclick=loadReport;
   return {openPayment,message};

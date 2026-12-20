@@ -6,7 +6,7 @@
   <title>Admin Panel - บ่อตกกุ้ง</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=qr-quiet-zone"></script>
-  <script src="table-payments-ui.js?v=direct-method"></script>
+  <script src="table-payments-ui.js?v=report-day"></script>
   <script src="admin-api-client.js?v=staff-table-management"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
@@ -231,14 +231,36 @@
       .table-cash-totals > div:last-child { grid-column:auto; }
     }
     .table-bill { margin-bottom:6px; width:100%; }
-    .table-bet-side { display:grid; grid-template-columns:1fr 1fr; gap:8px; border:0; padding:0; margin:0 0 8px; }
+    #staffCashBetForm {
+      --bet-border:#465472; --bet-surface:#1f293c; --bet-action:#344665; --bet-amount:#f5f8ff;
+      padding:clamp(12px, 2vw, 20px); margin-bottom:12px; border:1px solid var(--bet-border);
+      border-radius:14px; background:#151b29;
+    }
+    #staffCashBetForm[data-side="คู่"] {
+      --bet-border:#659fff; --bet-surface:#1a355d; --bet-action:#215fc5; --bet-amount:#bcd8ff;
+    }
+    #staffCashBetForm[data-side="คี่"] {
+      --bet-border:#f47a87; --bet-surface:#492531; --bet-action:#b62d40; --bet-amount:#ffc1c7;
+    }
+    #staffCashBetTitle { margin:0 0 12px; font-size:clamp(1.1rem,2vw,1.4rem); }
+    .table-bet-side { display:grid; grid-template-columns:1fr 1fr; gap:8px; border:0; padding:0; margin:0 0 12px; }
+    .table-bet-side legend { margin-bottom:6px; }
     .table-bet-side label { position:relative; cursor:pointer; }
     .table-bet-side input { position:absolute; opacity:0; }
-    .table-bet-side span { display:block; text-align:center; padding:10px; border:1px solid var(--card-border);
-      border-radius:8px; background:#0f111a; color:white; font-weight:700; }
-    .table-bet-side input:checked + span { background:#1d4280; border-color:#69a5ff; }
-    .table-bet-side input[value="คี่"]:checked + span { background:#752d43; border-color:#f58da9; }
+    .table-bet-side span { display:block; text-align:center; padding:11px; border:1px solid #659fff;
+      border-radius:9px; background:#151f31; color:#c8deff; font-size:1.15rem; font-weight:700; }
+    .table-bet-side input[value="คี่"] + span { border-color:#f47a87; background:#261b26; color:#ffc1c7; }
+    .table-bet-side input:checked + span { background:#215fc5; color:#fff; }
+    .table-bet-side input[value="คี่"]:checked + span { background:#b62d40; color:#fff; }
     .table-bet-side input:focus-visible + span { outline:2px solid white; outline-offset:2px; }
+    #staffCashBetForm [name="amount"] { margin-block:6px 10px; font-size:clamp(1.4rem,3vw,2rem);
+      font-weight:700; font-variant-numeric:tabular-nums; color:var(--bet-amount); border-color:var(--bet-border); }
+    .table-bet-quick { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
+    .table-bet-quick .btn { min-width:0; padding:10px 2px; background:var(--bet-surface); border:1px solid var(--bet-border);
+      color:#fff; font-size:clamp(.78rem,1.6vw,1rem); }
+    .table-bet-quick .btn:active, #staffCashBetForm [type="submit"] { background:var(--bet-action); color:#fff; }
+    .table-bet-actions { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; margin-top:12px; }
+    .table-bet-actions .btn { margin:0; }
     .table-bill { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
     .table-bill .btn { flex:0 0 auto; padding:5px 12px; }
     #selectedTableBillDetails { margin:12px 0; padding:12px; border:1px solid var(--card-border);
@@ -597,16 +619,24 @@
             <div id="tableGroupPayments" class="table-physical-actions" hidden></div>
             <div id="physicalTableActions" class="table-physical-actions" hidden></div>
             <div id="selectedTableActions"></div>
-            <form id="staffCashBetForm" class="hidden" style="margin-bottom:12px">
-              <p id="staffCashBetTitle"></p>
+            <form id="staffCashBetForm" class="hidden" aria-labelledby="staffCashBetTitle">
+              <h3 id="staffCashBetTitle"></h3>
               <fieldset class="table-bet-side">
                 <legend>ฝั่ง</legend>
                 <label><input type="radio" name="side" value="คู่" required><span>คู่</span></label>
                 <label><input type="radio" name="side" value="คี่" required><span>คี่</span></label>
               </fieldset>
-              <label>ยอดลงโต๊ะ <input name="amount" type="number" min="1" step="1" inputmode="numeric" placeholder="ระบุยอดเป็นบาท" class="form-control" required></label>
-              <button type="submit" class="btn btn-blue">บันทึกบิล</button>
-              <button type="button" class="btn btn-outline" onclick="this.form.classList.add('hidden')">ปิด</button>
+              <label>ยอดเล่น (บาท) <input name="amount" type="number" min="1" max="999999999" step="1" inputmode="numeric" placeholder="ระบุยอดเป็นบาท" class="form-control" required></label>
+              <div class="table-bet-quick" role="group" aria-label="บวกยอดเล่น">
+                <button type="button" class="btn" data-add-amount="100">+100</button>
+                <button type="button" class="btn" data-add-amount="200">+200</button>
+                <button type="button" class="btn" data-add-amount="500">+500</button>
+                <button type="button" class="btn" data-add-amount="1000">+1,000</button>
+              </div>
+              <div class="table-bet-actions">
+                <button type="submit" class="btn">บันทึกยอดเล่น</button>
+                <button type="button" class="btn btn-outline" onclick="this.form.classList.add('hidden')">ปิด</button>
+              </div>
             </form>
             <section id="selectedTableBillDetails" aria-labelledby="selectedTableBillTitle" hidden>
               <h3 id="selectedTableBillTitle" tabindex="-1"></h3>
@@ -638,6 +668,9 @@
               </dl>
               <details id="tablePaymentReport">
                 <summary>ทวนยอดรับ–จ่ายและเคลียร์รายพนักงาน</summary>
+                <label>วันที่บัญชี <input id="tablePaymentReportDay" type="date" class="form-control"></label>
+                <button type="button" id="tablePaymentReportToday" class="btn btn-outline">วันนี้</button>
+                <p id="tablePaymentReportDayLabel" class="text-muted"></p>
                 <label>รอบชั่ง <select id="tablePaymentReportRound" class="form-control"></select></label>
                 <button type="button" id="tablePaymentReportReload" class="btn btn-outline">โหลดรายการล่าสุด</button>
                 <p id="tablePaymentReportStatus" role="status"></p>
@@ -647,6 +680,9 @@
               </details>
               <details id="cashRoundHistory">
                 <summary>สรุปยอดโต๊ะรายรอบ</summary>
+                <label>วันที่บัญชี <input id="cashRoundDay" type="date" class="form-control"></label>
+                <button type="button" id="cashRoundToday" class="btn btn-outline">วันนี้</button>
+                <p id="cashRoundDayLabel" class="text-muted"></p>
                 <p id="cashRoundRecovery" hidden>บันทึกผลรอบที่ค้างแล้ว เครดิตของบิลเดิมจ่ายเพียงครั้งเดียว</p>
                 <label for="cashRoundSelect">รอบที่ตัดผลแล้ว</label>
                 <select id="cashRoundSelect" class="form-control"></select>
@@ -764,6 +800,10 @@
         </div>
       </div>
       
+      <div class="card" style="display:flex;flex-wrap:wrap;gap:10px">
+        <button class="btn btn-outline" id="shareDetailedReport" type="button" onclick="shareDetailedReport(this)">แชร์รายงานชุดนี้เข้า LINE</button>
+        <button class="btn btn-blue" type="button" onclick="printDetailedReport()">พิมพ์รายงานชุดนี้ / PDF</button>
+      </div>
       <section class="card">
         <div class="card-title">กระทบยอดผู้เล่นและผู้แนะนำ</div>
         <div id="dailyMemberReconciliation" role="status"></div>
@@ -789,6 +829,12 @@
     </div>
   </div>
   
+  <div id="printDetailedReportArea" class="layout-a4" style="display:none"></div>
+  <dialog id="detailedReportCopy">
+    <form method="dialog"><button class="btn btn-outline">ปิด</button></form>
+    <label for="detailedReportText">คัดลอกข้อความเพื่อส่งเข้ากลุ่ม LINE</label>
+    <textarea id="detailedReportText" class="form-control" rows="12" readonly></textarea>
+  </dialog>
   <div id="printAreaA4" class="print-only layout-a4" style="display: none;">
       <div class="report-header">
           <h2 style="margin-bottom: 5px;">รายงานสรุปยอดประจำวัน - บ่อตกกุ้ง</h2>
@@ -913,6 +959,7 @@
       <div id="tablePaymentProofFields" hidden>
         <label>แนบสลิป <input id="tablePaymentProof" type="file" class="form-control" accept="image/jpeg,image/png,image/webp"></label>
         <label>ถ่ายรูปสลิป <input id="tablePaymentCamera" type="file" class="form-control" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
+        <img id="tablePaymentSlipPreview" alt="ภาพสลิปที่เลือก" style="max-width:100%;max-height:320px;object-fit:contain;margin-top:8px" hidden>
       </div>
       <p id="tablePaymentStatus" role="status"></p>
       <button type="submit" id="tablePaymentSubmit" class="btn btn-green">บันทึกรับ–จ่าย</button>
@@ -1434,7 +1481,7 @@
             if (currentUserRole === 'Cashier') document.getElementById('adminContentView').classList.remove('hidden');
             renderTableGrid();
             if (currentUserRole === 'MC') void loadTableList().catch(() => {});
-            if (canCorrectCashBets() && !cashRoundListLoaded && !cashRoundListLoading) void openCashRoundSummary();
+            if (canCorrectCashBets() && !cashRoundListLoading && cashRoundLoadedDay !== (cashRoundDay.value || shopAccountingDay())) void openCashRoundSummary();
         } else if (tab === 'control') {
             document.getElementById('tabControl').classList.add('active');
             document.getElementById('adminContentView').classList.remove('hidden');
@@ -2144,11 +2191,13 @@
     }
 
     let bankerReportRequest = 0;
+    let bankerReportDay;
     let bankerPayoutBusy = false;
     let bankerPayoutRetry = null;
 
     async function loadBankerPayoutReport(day, notice = '') {
       const version = ++bankerReportRequest;
+      bankerReportDay = null;
       const view = document.getElementById('bankerPayoutReport');
       const status = document.getElementById('bankerPayoutStatus');
       const isCurrent = () => version === bankerReportRequest && document.getElementById('repDateSelector').value === day;
@@ -2157,6 +2206,7 @@
       try {
         const { bankers } = await _supabase.bankerPayout({ operation: 'report', day });
         if (!isCurrent()) return;
+        bankerReportDay = day;
         if (!bankers.length) {
           status.textContent = 'ไม่มีรายการแบงเกอร์';
           return;
@@ -2333,6 +2383,7 @@
       
       const [year, mm, dd] = selDate.split('-');
       const yy = year.slice(-2);
+      cachedReportData = {};
       const cashReport = loadCashTableReport(selDate);
       void loadDailyCoverageReport(selDate);
       void loadBankerPayoutReport(selDate);
@@ -2394,6 +2445,85 @@
         renderMemberReconciliation(document.getElementById('dailyMemberReconciliation'), reconciliation);
         cachedReportData = { day: selDate, cashRows, reconciliation, walletPrint: summarizePrintedWallet(rounds, wallet), dateStr: `${dd}/${mm}/20${yy}`, grossBet: gGross, payout: gPayout, cancelled: gCancel, netProfit: gNet, bonusFee, totalDep: tDep, countDep: countDep, totalWd: tWd, countWd: countWd, drawerNet: tDep - tWd, roundTotal: cntTotalRounds, roundEven: cntEven, roundOdd: cntOdd, comm: commission, adminName: currentAdminName };
       } catch (e) { listDiv.innerHTML = '<div style="text-align:center; color:red; padding: 15px;">การดึงรายงานขัดข้อง: ' + e.message + '</div>'; }
+    }
+
+    function buildDetailedReport() {
+      const day = document.getElementById('repDateSelector').value;
+      const snapshot = dailyCoverageSnapshot;
+      if (!day || cachedReportData.day !== day || !cachedReportData.cashRows || !cachedReportData.reconciliation ||
+          snapshot?.day !== day || !snapshot.coverage.handover || bankerReportDay !== day) {
+        alert('กรุณาโหลดรายงานทั้งสี่ส่วนของวันที่เลือกให้ครบก่อนแชร์หรือพิมพ์');
+        return null;
+      }
+      const report = document.createElement('article');
+      const title = document.createElement('h2');
+      title.textContent = 'รายงานกระทบยอด · ' + (adminShopName || currentShopId) + ' · ' + day;
+      report.append(title);
+
+      for (const id of ['dailyMemberReconciliation','dailyCoverageReport','bankerPayoutReport','cashTableReport']) {
+        const source = document.getElementById(id);
+        const heading = document.createElement('h3');
+        heading.textContent = source.closest('section').querySelector('.card-title').textContent;
+        const content = source.cloneNode(true);
+        content.removeAttribute('id');
+        content.removeAttribute('role');
+        content.querySelectorAll('[id]').forEach(element => element.removeAttribute('id'));
+        content.querySelectorAll('button,input,select,textarea,label,form,[hidden]').forEach(element => element.remove());
+        content.querySelectorAll('table').forEach(table => {
+          table.className = 'report-table';
+          table.style.minWidth = '';
+          table.parentElement.style.overflowX = '';
+        });
+        if (id === 'dailyCoverageReport') {
+          const counted = document.createElement('p');
+          const handover = snapshot.coverage.handover;
+          counted.textContent = 'เงินสดนับจริง ' + (snapshot.countedCash == null ? 'ยังไม่ได้กรอก' :
+            tableMoney(snapshot.countedCash) + ' · ผลต่างจากเงินสดสุทธิ ' + tableMoney(
+              Math.round((snapshot.countedCash - Number(handover.cash_in) + Number(handover.cash_out)) * 100) / 100));
+          content.prepend(counted);
+        }
+        if (!content.children.length) {
+          const notice = document.createElement('p');
+          notice.textContent = content.textContent.trim() || 'ไม่มีรายการแบงเกอร์';
+          content.replaceChildren(notice);
+        }
+        report.append(heading, content);
+      }
+      return report;
+    }
+
+    function printDetailedReport() {
+      const report = buildDetailedReport();
+      if (!report) return;
+      document.getElementById('printDetailedReportArea').replaceChildren(report);
+      printAdminArea('printDetailedReportArea', 'A4');
+    }
+
+    async function shareDetailedReport(button) {
+      const report = buildDetailedReport();
+      if (!report) return;
+      const lines = [...report.querySelectorAll('h2,h3,h4,p,legend,strong,caption,tr')].map(element =>
+        element.matches('tr') ? [...element.cells].map(cell => cell.textContent.trim()).join(' · ') : element.textContent.trim()
+      ).filter(Boolean);
+      const messages = [];
+      for (const line of lines) {
+        const last = messages.at(-1);
+        if (last && last.text.length + line.length + 1 <= 4500) last.text += '\n' + line;
+        else messages.push({ type: 'text', text: line });
+      }
+      button.disabled = true;
+      try {
+        if (messages.length <= 5 && liff.isApiAvailable('shareTargetPicker')) {
+          try { await liff.shareTargetPicker(messages); return; }
+          catch { /* Let the user copy the report if LINE sharing is unavailable. */ }
+        }
+        const field = document.getElementById('detailedReportText');
+        field.value = lines.join('\n');
+        document.getElementById('detailedReportCopy').showModal();
+        field.select();
+      } finally {
+        button.disabled = false;
+      }
     }
 
     function printReport(paperType) {
@@ -2706,9 +2836,10 @@
             void loadTableList().catch(() => {});
             return;
           }
-          if (canCorrectCashBets() && r.status === 'Ended' && cashRoundNewestId !== r.round_id
-            && !cashRoundListLoading && document.body.classList.contains('table-workspace')) {
-            void openCashRoundSummary(r);
+          if (canCorrectCashBets() && !cashRoundDay.value && !cashRoundListLoading &&
+            document.body.classList.contains('table-workspace') &&
+            (cashRoundLoadedDay !== shopAccountingDay() || (r.status === 'Ended' && cashRoundNewestId !== r.round_id))) {
+            void openCashRoundSummary(r.status === 'Ended' ? r : undefined);
           }
           let ea=0, oa=0; let et=new Set(), ot=new Set(); let fl = document.getElementById('liveBetsFeedList'); fl.innerHTML = '';
           if(bets && bets.length > 0) {
@@ -3227,7 +3358,19 @@
       CASH_AMOUNT_EXCEEDS_BALANCE: 'จำนวนเงินเกินยอดที่รับหรือจ่ายได้ กรุณาตรวจยอดโต๊ะล่าสุด',
     };
 
+    const roundDayRequests = new Map();
+    function loadEndedRoundsForDay(day) {
+      const key = currentShopId + '/' + day;
+      if (!roundDayRequests.has(key)) {
+        const request = _supabase.staffRoundReport(day).then(({ rounds }) => rounds)
+          .finally(() => roundDayRequests.delete(key));
+        roundDayRequests.set(key, request);
+      }
+      return roundDayRequests.get(key);
+    }
+
     const tablePaymentsUi = createTablePaymentsUi({
+      loadEndedRoundsForDay,
       config: APP_CONFIG,
       shopId: () => currentShopId,
       ledgerChanged: async () => {
@@ -3336,6 +3479,34 @@
       CASH_TABLE_PRIOR_DEBT: 'โต๊ะนี้ยังค้างชำระจากรอบก่อน กรุณารับชำระให้ครบก่อนลงยอดใหม่'
     };
 
+    function updateTableBetForm(form) {
+      const amount = form.elements.amount;
+      const value = amount.valueAsNumber || 0;
+      form.dataset.side = form.elements.side.value;
+      const action = form.dataset.mode === 'edit' ? 'บันทึกแก้ยอด' : 'บันทึกยอดเล่น';
+      form.querySelector('[type="submit"]').textContent = amount.validity.valid
+        ? action + ' ' + tableMoney(value) : action;
+      for (const button of form.querySelectorAll('[data-add-amount]')) {
+        button.disabled = value + Number(button.dataset.addAmount) > Number(amount.max);
+      }
+    }
+
+    const tableBetForm = document.getElementById('staffCashBetForm');
+    tableBetForm.addEventListener('input', () => updateTableBetForm(tableBetForm));
+    for (const button of tableBetForm.querySelectorAll('[data-add-amount]')) {
+      button.onclick = () => {
+        if (tableBetForm.querySelector('[type="submit"]').disabled) return;
+        const amount = tableBetForm.elements.amount;
+        const entered = amount.valueAsNumber;
+        if (Number.isFinite(entered) && (!Number.isInteger(entered) || entered < 0)) {
+          amount.reportValidity();
+          return;
+        }
+        amount.value = String((entered || 0) + Number(button.dataset.addAmount));
+        updateTableBetForm(tableBetForm);
+      };
+    }
+
     function openTableBetForm(desk, mode, bet) {
       const form = document.getElementById('staffCashBetForm');
       form.dataset.table = desk.table_no;
@@ -3347,7 +3518,8 @@
       form.elements.amount.value = bet?.amount ?? '';
       for (const option of form.elements.side) option.checked = option.value === bet?.bet_type;
       document.getElementById('staffCashBetTitle').textContent =
-        (mode === 'edit' ? 'แก้ยอด ' : 'ลงยอดเงินสดให้ ') + deskName(desk);
+        (mode === 'edit' ? 'แก้ยอดเล่น · ' : 'ลงยอดเล่น · ') + deskName(desk);
+      updateTableBetForm(form);
       form.classList.remove('hidden');
       form.scrollIntoView({ block: 'nearest' });
       if (bet) form.elements.amount.focus();
@@ -3379,7 +3551,7 @@
       await Promise.all([loadTableList(), fetchAdminDashboard()]);
     }
 
-    document.getElementById('staffCashBetForm').addEventListener('submit', async event => {
+    tableBetForm.addEventListener('submit', async event => {
       event.preventDefault();
       const form = event.currentTarget;
       const button = form.querySelector('[type="submit"]');
@@ -3416,13 +3588,15 @@
     let tableDesks = [];
     let tableRound = null;
     const tableMoney = amount => '฿' + Number(amount).toLocaleString('th-TH', { maximumFractionDigits:2 });
+    const customerPaymentMoney = amount => amount.toLocaleString('th-TH', { style: 'currency', currency: 'THB' });
 
+    const cashRoundDay = document.getElementById('cashRoundDay');
     const cashRoundSelect = document.getElementById('cashRoundSelect');
     const cashRoundMessage = document.getElementById('cashRoundMessage');
     const cashRoundDetail = document.getElementById('cashRoundDetail');
     const retryCashRoundSummary = document.getElementById('retryCashRoundSummary');
     let cashRoundSummaryRequest = 0;
-    let cashRoundListLoaded = false;
+    let cashRoundLoadedDay = '';
     let cashRoundListLoading = false;
     let cashRoundNewestId = '';
     let cashRoundRetry = openCashRoundSummary;
@@ -3431,6 +3605,9 @@
     async function openCashRoundSummary(finalizedRound) {
       if (!canCorrectCashBets()) return;
       const request = ++cashRoundSummaryRequest;
+      const day = cashRoundDay.value || shopAccountingDay();
+      const previous = cashRoundLoadedDay === day ? cashRoundSelect.value : '';
+      document.getElementById('cashRoundDayLabel').textContent = 'แสดงรอบวันที่ ' + day;
       cashRoundSelect.replaceChildren();
       cashRoundSelect.disabled = true;
       document.getElementById('cashRoundRecovery').hidden = !finalizedRound?.recovered;
@@ -3440,12 +3617,10 @@
       retryCashRoundSummary.hidden = true;
       let rounds;
       try {
-        ({ data: rounds } = await _supabase.from('rounds').select('round_id,result,weight')
-          .eq('status', 'Ended').order('created_at', { ascending: false })
-          .order('round_id', { ascending: false }).limit(50));
+        rounds = await loadEndedRoundsForDay(day);
       } catch {
         rounds = [];
-        if (!finalizedRound && request === cashRoundSummaryRequest) {
+        if (request === cashRoundSummaryRequest) {
           cashRoundMessage.textContent = 'โหลดรายการรอบไม่สำเร็จ';
           cashRoundRetry = openCashRoundSummary;
           retryCashRoundSummary.hidden = false;
@@ -3455,13 +3630,10 @@
         if (request === cashRoundSummaryRequest) cashRoundListLoading = false;
       }
       if (request !== cashRoundSummaryRequest) return;
-      cashRoundListLoaded = true;
-      if (finalizedRound && !rounds.some(round => round.round_id === finalizedRound.round_id)) {
-        rounds.unshift(finalizedRound);
-      }
-      cashRoundNewestId = rounds[0]?.round_id || '';
+      cashRoundLoadedDay = day;
+      cashRoundNewestId = finalizedRound?.round_id || rounds[0]?.round_id || '';
       if (!rounds.length) {
-        cashRoundMessage.textContent = 'ยังไม่มีรอบที่ตัดผลแล้ว';
+        cashRoundMessage.textContent = 'ยังไม่มีรอบที่ตัดผลแล้วในวันที่เลือก';
         return;
       }
       for (const { round_id, result, weight } of rounds) {
@@ -3469,7 +3641,9 @@
           + (result && weight != null ? ' · ' + result + ' · ' + weight + ' กรัม' : '');
         cashRoundSelect.add(new Option(label, round_id));
       }
-      if (finalizedRound) cashRoundSelect.value = finalizedRound.round_id;
+      const preferred = finalizedRound && rounds.some(round => round.round_id === finalizedRound.round_id)
+        ? finalizedRound.round_id : previous;
+      if (rounds.some(round => round.round_id === preferred)) cashRoundSelect.value = preferred;
       cashRoundSelect.disabled = false;
       void showCashRoundSummary();
     }
@@ -3511,6 +3685,15 @@
       }
     }
 
+    cashRoundDay.addEventListener('change', () => void openCashRoundSummary());
+    document.getElementById('cashRoundToday').onclick = () => {
+      cashRoundDay.value = '';
+      void openCashRoundSummary();
+    };
+    document.getElementById('cashRoundHistory').addEventListener('toggle', event => {
+      if (event.currentTarget.open && !cashRoundListLoading &&
+          cashRoundLoadedDay !== (cashRoundDay.value || shopAccountingDay())) void openCashRoundSummary();
+    });
     cashRoundSelect.addEventListener('change', () => {
       document.getElementById('cashRoundRecovery').hidden = true;
       void showCashRoundSummary();
@@ -3959,7 +4142,7 @@
         const amount = activity === 'pending'
           ? Object.entries(stakes).filter(([, cents]) => cents > 0)
             .map(([side, cents]) => side + ' ' + tableMoney(cents / 100)).join(' · ')
-          : [receive && 'รับ ' + tableMoney(receive / 100), pay && 'จ่าย ' + tableMoney(pay / 100)]
+          : [receive && 'รับจากลูกค้า ' + customerPaymentMoney(receive / 100), pay && 'จ่ายให้ลูกค้า ' + customerPaymentMoney(pay / 100)]
             .filter(Boolean).join(' · ');
         const item = button('', () => {
           if (selectedTable !== row.table_no) selectedGuestBill = null;
@@ -4010,8 +4193,8 @@
       if (priorDebt && form.dataset.mode !== 'edit') form.classList.add('hidden');
       const roundTotal = current.reduce((sum, bet) => sum + Number(bet.amount), 0);
       status.textContent = (desk.parent_table_no ? deskName(physical) + ' / ' + deskName(desk) : deskName(desk)) + ' · รอบนี้ ฿' + roundTotal.toLocaleString('th-TH')
-        + (balance < 0 ? ' · ต้องรับ ฿' : balance > 0 ? ' · ต้องจ่าย ฿' : ' · สุทธิ ฿')
-        + Math.abs(balance).toLocaleString('th-TH')
+        + (balance < 0 ? ' · รับจากลูกค้า ' : balance > 0 ? ' · จ่ายให้ลูกค้า ' : ' · สุทธิ ')
+        + customerPaymentMoney(Math.abs(balance))
         + (desk.cash_limit == null ? '' : ' · วงเงิน ฿' + Number(desk.cash_limit).toLocaleString('th-TH'))
         + (priorDebt ? ' · ต้องเคลียร์ยอดรอบก่อน ' + tableMoney(-priorBalance / 100) + ' ก่อนลงยอดใหม่' : '');
       const key = JSON.stringify([desk, physical?.is_open, current, tableRound?.id, tableRound?.status, tableRound?.locked, isRoundOpen, priorDebt]);
