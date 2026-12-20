@@ -155,15 +155,21 @@
     .board-tools button, #boardReturnToResults { background:#252e42; border:1px solid #465472; color:white; padding:8px 12px; border-radius:8px; font:inherit; cursor:pointer; }
     .board-tools button[aria-pressed="true"] { background:#244981; border-color:#84b9ff; }
     #boardResultsPanel { grid-column:1 / -1; }
-    .board-table-totals .round-table { font-size:clamp(.95rem,1.55vw,1.35rem); }
-    .board-table-totals :is(th,td) { padding:10px clamp(8px,1.1vw,18px); }
-    .board-table-totals td:first-child { white-space:normal; overflow-wrap:anywhere; min-width:5rem; }
-    .board-table-totals td[colspan] { text-align:center; color:var(--text-muted); }
-    .board-table-totals .even-total { color:#84b9ff; }
-    .board-table-totals .odd-total { color:#ff8c96; }
-    .board-table-totals tr[data-side="even"] { background:#193b6d; }
-    .board-table-totals tr[data-side="odd"] { background:#632332; }
-    .board-table-totals tr[data-side="mixed"] { background:linear-gradient(90deg,#193b6d,#632332); }
+    .board-table-totals { padding:0 14px 14px; display:grid; gap:14px; }
+    .board-review-side { min-width:0; overflow:hidden; border:1px solid var(--card-border); border-radius:10px; }
+    .board-review-side h3 { margin:0; padding:10px 14px; font-size:clamp(1rem,1.7vw,1.35rem); }
+    .board-review-side[data-side="even"] h3 { background:#193b6d; color:#dbeafe; }
+    .board-review-side[data-side="odd"] h3 { background:#632332; color:#ffe4e6; }
+    .board-review-side .round-table { font-size:clamp(.95rem,1.55vw,1.35rem); }
+    .board-review-side :is(th,td) { padding:8px 14px; }
+    .board-review-side th { position:static; }
+    .board-review-side :is(th,td):last-child { text-align:right; }
+    .board-review-side td:first-child { white-space:normal; overflow-wrap:anywhere; }
+    .board-review-side .review-online { font-weight:600; background:#252b3c; }
+    .board-review-side tfoot { font-weight:700; }
+    .board-review-side tfoot th { color:inherit; background:transparent; }
+    .board-review-side[data-side="even"] tfoot { color:#84b9ff; }
+    .board-review-side[data-side="odd"] tfoot { color:#ff8c96; }
     #boardTablesPanel { scroll-margin-top:12px; }
     .history-panel { min-width:0; border:1px solid var(--card-border); background:#171925; border-radius:16px; overflow:hidden; }
     .history-heading { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:16px 14px 12px; }
@@ -326,10 +332,24 @@
           <button type="button" id="boardReturnToResults">กลับไปดูผลรวม</button>
         </div>
         <div class="history-scroll board-table-totals" id="boardTableScroll" tabindex="0" role="region" aria-labelledby="boardTablesHeading">
-          <table class="round-table">
-            <thead><tr><th scope="col">โต๊ะ</th><th scope="col">คู่</th><th scope="col">คี่</th><th scope="col">รวม</th></tr></thead>
-            <tbody id="boardTableTotals"></tbody>
-          </table>
+          <section class="board-review-side" data-side="even" aria-labelledby="boardReviewEvenHeading">
+            <h3 id="boardReviewEvenHeading">ทวนฝั่งคู่</h3>
+            <p class="history-message" id="boardReviewEvenEmpty" hidden>ยังไม่มียอดฝั่งคู่</p>
+            <table class="round-table" id="boardReviewEvenTable" aria-labelledby="boardReviewEvenHeading" hidden>
+              <thead><tr><th scope="col">โต๊ะ / ช่องทาง</th><th scope="col">ยอดฝั่งคู่</th></tr></thead>
+              <tbody id="boardReviewEvenRows"></tbody>
+              <tfoot><tr><th scope="row">รวมฝั่งคู่</th><td id="boardReviewEvenTotal"></td></tr></tfoot>
+            </table>
+          </section>
+          <section class="board-review-side" data-side="odd" aria-labelledby="boardReviewOddHeading">
+            <h3 id="boardReviewOddHeading">ทวนฝั่งคี่</h3>
+            <p class="history-message" id="boardReviewOddEmpty" hidden>ยังไม่มียอดฝั่งคี่</p>
+            <table class="round-table" id="boardReviewOddTable" aria-labelledby="boardReviewOddHeading" hidden>
+              <thead><tr><th scope="col">โต๊ะ / ช่องทาง</th><th scope="col">ยอดฝั่งคี่</th></tr></thead>
+              <tbody id="boardReviewOddRows"></tbody>
+              <tfoot><tr><th scope="row">รวมฝั่งคี่</th><td id="boardReviewOddTotal"></td></tr></tfoot>
+            </table>
+          </section>
         </div>
       </aside>
     </div>
@@ -491,30 +511,33 @@
     document.getElementById('boardLock').onclick = () => lockBoard();
 
     function renderTableTotals(totals) {
-      const list = document.getElementById('boardTableTotals');
-      list.replaceChildren();
-      if (!totals.length) {
-        const empty = list.insertRow().insertCell();
-        empty.colSpan = 4;
-        empty.textContent = 'ยังไม่มียอดในรอบนี้';
-        return;
-      }
-      totals.sort((a, b) => a.table_no == null ? Number(b.table_no != null)
-        : b.table_no == null ? -1 : a.table_no.localeCompare(b.table_no, 'th', { numeric: true }));
-      for (const item of totals) {
-        const row = list.insertRow();
-        const evenAmount = Number(item.even);
-        const oddAmount = Number(item.odd);
-        if (evenAmount > 0) row.dataset.side = oddAmount > 0 ? 'mixed' : 'even';
-        else if (oddAmount > 0) row.dataset.side = 'odd';
-        row.insertCell().textContent = item.name;
-        const even = row.insertCell();
-        even.className = 'even-total';
-        even.textContent = money(item.even);
-        const odd = row.insertCell();
-        odd.className = 'odd-total';
-        odd.textContent = money(item.odd);
-        row.insertCell().textContent = money(evenAmount + oddAmount);
+      const tables = totals.filter(item => item.table_no != null)
+        .sort((a, b) => String(a.table_no).localeCompare(String(b.table_no), 'th', { numeric: true }));
+      const online = totals.filter(item => item.table_no == null);
+      for (const [side, label] of [['even', 'Even'], ['odd', 'Odd']]) {
+        const prefix = 'boardReview' + label;
+        const list = document.getElementById(prefix + 'Rows');
+        list.replaceChildren();
+        let total = 0;
+        for (const item of tables) {
+          const amount = Math.round(Number(item[side]) * 100);
+          if (!(amount > 0)) continue;
+          const row = list.insertRow();
+          row.insertCell().textContent = item.name;
+          row.insertCell().textContent = money(amount / 100);
+          total += amount;
+        }
+        const onlineTotal = online.reduce((sum, item) => sum + Math.round(Number(item[side]) * 100), 0);
+        if (onlineTotal > 0) {
+          const row = list.insertRow();
+          row.className = 'review-online';
+          row.insertCell().textContent = 'ออนไลน์';
+          row.insertCell().textContent = money(onlineTotal / 100);
+          total += onlineTotal;
+        }
+        document.getElementById(prefix + 'Table').hidden = total === 0;
+        document.getElementById(prefix + 'Empty').hidden = total > 0;
+        set(prefix + 'Total', money(total / 100));
       }
     }
 
