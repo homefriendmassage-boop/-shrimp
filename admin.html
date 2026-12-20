@@ -1954,6 +1954,41 @@
       ];
     }
 
+    function partnerSummaryText(day, coverage, countedCash) {
+      const { wallet, table } = coverage.channels;
+      const h = coverage.handover;
+      const cash = Math.round(Number(h.cash_in) * 100) - Math.round(Number(h.cash_out) * 100);
+      const walletFee = Math.round(Number(wallet.net_fee) * 100);
+      const tableFee = Math.round(Number(table.net_fee) * 100);
+      const cashMargin = Math.round(Number(table.stake) * 100) - Math.round(Number(table.payout) * 100);
+      const walletMargin = Math.round(Number(wallet.stake) * 100) - Math.round(Number(wallet.payout) * 100);
+      const gap = tableFee - cashMargin;
+      const total = Math.round(Number(coverage.total_net_fee) * 100);
+      const matches = gap >= 0 && cash >= 0 && walletFee >= 0 && cash === cashMargin &&
+        walletMargin - walletFee === gap && total === tableFee + walletFee &&
+        ['transfer_in','transfer_out','staff_advance','unknown_in','unknown_out'].every(key => Number(h[key]) === 0) &&
+        [wallet, table].every(channel => Number(channel.referral) === 0 &&
+          (channel.recipients ?? []).every(item => Number(item.pnl) === 0));
+      const format = cents => tableMoney(cents / 100);
+      return [
+        'สรุปรายได้และยอดนำส่ง · ' + (adminShopName || currentShopId) + ' · วันที่บัญชี ' + day,
+        'ค่าน้ำสุทธิรวม ' + format(total) + ' (โต๊ะ ' + format(tableFee) + ' + Wallet ' + format(walletFee) + ')',
+        ...(matches ? [
+          'แคชเชียร์หน้าร้าน ' + format(cash) + ' ตามยอดเงินสดสุทธิ',
+          'ผู้ดูแล Wallet ' + format(walletFee + gap) + ' (ค่าน้ำออนไลน์ ' + format(walletFee) + ' + ส่วนของโต๊ะ ' + format(gap) + ')',
+          'ยอดนำส่งตามรายงาน ' + format(total),
+          'ตรวจเงินสดและหลักฐานที่เคยส่งก่อนนำส่งยอดคงเหลือ',
+        ] : [
+          'เงินสดสุทธิที่ระบุวิธีแล้ว ' + format(cash),
+          'โอนรับชำระโต๊ะ ' + tableMoney(h.transfer_in) + ' · โอนจ่ายโต๊ะ ' + tableMoney(h.transfer_out),
+          'ยังไม่ระบุวิธี รับ ' + tableMoney(h.unknown_in) + ' · จ่าย ' + tableMoney(h.unknown_out),
+          'ยอดนำส่งแต่ละคนรอกระทบกับรายการรับ–จ่ายและหลักฐานโอน',
+        ]),
+        ...(countedCash == null ? [] : ['เงินสดนับจริง ' + tableMoney(countedCash) +
+          ' · ผลต่างจากเงินสดสุทธิ ' + format(Math.round(countedCash * 100) - cash)]),
+      ].join('\n');
+    }
+
     function renderCashierBreakdown(view, coverage) {
       const heading = document.createElement('h4');
       heading.textContent = 'กระทบยอดส่งเงิน';
@@ -1969,7 +2004,38 @@
         view.append(notice);
       }
       if (coverage.handover) {
+        const snapshot = dailyCoverageSnapshot;
         const h = coverage.handover;
+        const summary = document.createElement('label');
+        summary.textContent = 'ข้อความสรุปสำหรับกลุ่มหุ้นส่วน';
+        const preview = document.createElement('textarea');
+        preview.className = 'form-control';
+        preview.rows = 8;
+        preview.readOnly = true;
+        const updateSummary = () => {
+          preview.value = partnerSummaryText(snapshot.day, coverage, snapshot.countedCash);
+        };
+        updateSummary();
+        summary.append(preview);
+        const share = document.createElement('button');
+        share.type = 'button';
+        share.className = 'btn btn-outline';
+        share.textContent = 'แชร์ข้อความให้กลุ่มหุ้นส่วนใน LINE';
+        share.onclick = async () => {
+          if (dailyCoverageSnapshot !== snapshot || document.getElementById('repDateSelector').value !== snapshot.day) return;
+          share.disabled = true;
+          try {
+            if (liff.isApiAvailable('shareTargetPicker')) {
+              try { await liff.shareTargetPicker([{ type: 'text', text: preview.value }]); return; }
+              catch { /* Select the visible report for manual copying. */ }
+            }
+            preview.focus();
+            preview.select();
+            alert('คัดลอกข้อความที่เลือกแล้วนำไปวางในกลุ่ม LINE หุ้นส่วน');
+          } finally {
+            share.disabled = false;
+          }
+        };
         const field = document.createElement('label');
         field.textContent = 'เงินสดนับจริงสำหรับส่ง (หลังแยกเงินทอน)';
         const input = document.createElement('input');
@@ -1986,7 +2052,8 @@
             'ผลต่างจากเงินสดสุทธิที่ระบุวิธีแล้ว ' + tableMoney(Math.round(
               (dailyCoverageSnapshot.countedCash - Number(h.cash_in) + Number(h.cash_out)) * 100) / 100);
         });
-        view.append(field, result);
+        input.addEventListener('input', updateSummary);
+        view.append(field, result, summary, share);
       }
       if (!coverage.rounds?.length) return;
       const table = document.createElement('table');
