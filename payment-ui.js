@@ -18,11 +18,23 @@ function promptPayPayload(identifier, amount) {
   return data + crc.toString(16).toUpperCase().padStart(4, '0');
 }
 
-function showPromptPayQr(container, identifier, amount) {
+function renderScannableQr(container, payload, size = 240) {
   container.replaceChildren();
-  const payload = promptPayPayload(identifier, amount);
-  container.hidden = !payload || typeof QRCode !== 'function';
-  if (!container.hidden) new QRCode(container, { text: payload, width: 192, height: 192 });
+  if (!payload || typeof QRCode !== 'function') return false;
+  const wrapper = document.createElement('div');
+  wrapper.style.cssText = 'box-sizing:border-box;width:fit-content;max-width:100%;background:#fff;padding:24px;margin-inline:auto';
+  new QRCode(wrapper, { text: payload, width: size, height: size, colorDark: '#000000', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M });
+  for (const image of wrapper.querySelectorAll('canvas,img')) {
+    image.style.maxWidth = '100%';
+    image.style.height = 'auto';
+  }
+  container.append(wrapper);
+  return true;
+}
+
+function showPromptPayQr(container, identifier, amount) {
+  container.hidden = !renderScannableQr(container, promptPayPayload(identifier, amount));
+  return !container.hidden;
 }
 
 function previewPaymentSlip(input, image) {

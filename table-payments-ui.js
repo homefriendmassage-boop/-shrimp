@@ -79,10 +79,13 @@ function createTablePaymentsUi({ config, shopId, ledgerChanged }) {
     qrNotice.textContent = opened.profile?.promptpay
       ? 'พร้อมเพย์ของร้าน · '+(opened.profile.account_name || '')
       : 'ร้านยังไม่มีพร้อมเพย์ที่ตั้งค่าไว้ กรุณาตรวจบัญชีร้านกับแคชเชียร์ก่อนให้ลูกค้าโอน';
-    showPromptPayQr(qr,showQr ? opened.profile?.promptpay : null, String(total / 100));
+    const qrReady = showPromptPayQr(qr,showQr ? opened.profile?.promptpay : null, String(total / 100));
+    if (showQr && !qrReady && opened.profile?.promptpay && total > 0) {
+      qrNotice.textContent = 'สร้าง QR ไม่สำเร็จ กรุณาเปิดรายการใหม่ หรือตรวจสอบพร้อมเพย์ของร้าน';
+    }
   }
 
-  async function openPayment({ parent, desk, direction, amount, candidates, preferredRound }) {
+  async function openPayment({ parent, desk, direction, amount, candidates, preferredRound, preferredMethod }) {
     if (dialog.open || opening) return;
     opening = true;
     let setup;
@@ -99,6 +102,7 @@ function createTablePaymentsUi({ config, shopId, ledgerChanged }) {
     replaceRounds(rounds,setup.rounds,preferredRound);
     method.options[2].hidden = direction === 'deposit';
     method.options[2].disabled = direction === 'deposit';
+    if (preferredMethod) method.value = preferredMethod;
     allocations.replaceChildren();
     for (const row of candidates) {
       const label = document.createElement('label');

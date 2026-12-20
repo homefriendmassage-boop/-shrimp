@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>Admin Panel - บ่อตกกุ้ง</title>
   <script src="config.js?v=member-code-1"></script>
-  <script src="payment-ui.js?v=1"></script>
-  <script src="table-payments-ui.js?v=1"></script>
+  <script src="payment-ui.js?v=qr-quiet-zone"></script>
+  <script src="table-payments-ui.js?v=direct-method"></script>
   <script src="admin-api-client.js?v=staff-table-management"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
@@ -1072,7 +1072,7 @@
           }
           const requestedTab = new URLSearchParams(window.location.search).get('tab') || urlParams.get('tab');
           if (document.getElementById('adminTabs').style.display === 'flex' &&
-              ['pending', 'tables'].includes(requestedTab)) {
+              ['pending', 'tables', 'report'].includes(requestedTab)) {
             switchAdminTab(requestedTab);
           }
           const openedNotice = new URLSearchParams(window.location.search).get('wallet_notice') || urlParams.get('wallet_notice');
@@ -1215,7 +1215,9 @@
           if (currentUserRole === 'Cashier') {
             document.body.classList.add('cashier-workspace');
             document.getElementById('opProfile').textContent = 'แคชเชียร์บ่อ';
-            for (const id of ['tabControl','tabPending','tabReport','cardCreditManage','cardUserManage','cardSettings',
+            document.getElementById('sendCashReport').textContent = 'แชร์รายงานใน LINE';
+            document.getElementById('membershipSummaryStatus').closest('section').hidden = true;
+            for (const id of ['tabControl','tabPending','cardCreditManage','cardUserManage','cardSettings',
               'cardCancelBet','cardLiveBets']) {
               document.getElementById(id).classList.add('hidden');
             }
@@ -1410,7 +1412,7 @@
 
     function switchAdminTab(tab) {
         if (document.getElementById('adminTabs').style.display !== 'flex') return;
-        if (['Cashier','Operator'].includes(currentUserRole)) tab = 'tables';
+        if (currentUserRole === 'Operator' || (currentUserRole === 'Cashier' && tab !== 'report')) tab = 'tables';
         if (currentUserRole === 'MC' && tab !== 'tables') tab = 'control';
         if (tab === 'tables' && !canOpenTableWorkspace()) tab = 'control';
         const showTables = tab === 'tables';
@@ -1443,7 +1445,7 @@
         } else if (tab === 'report') {
             document.getElementById('tabReport').classList.add('active');
             document.getElementById('reportContentView').classList.remove('hidden');
-            loadMembershipSummary();
+            if (currentUserRole !== 'Cashier') loadMembershipSummary();
             generateReport();
         }
     }
@@ -2392,6 +2394,23 @@
     async function sendReportToLine(memberId, button = document.getElementById('sendCashReport'), kind) {
       const day = document.getElementById('repDateSelector').value;
       const label = kind === 'bonus' ? 'โบนัส Promoter' : 'Wallet';
+      if (currentUserRole === 'Cashier') {
+        const report = cachedReportData;
+        if (!day || report.day !== day || !report.cashRows) return alert('กรุณารอให้รายงานของวันที่เลือกโหลดเสร็จ');
+        const text = [
+          'รายงาน ' + (adminShopName || currentShopId) + ' · ' + day,
+          'จบ ' + report.roundTotal + ' รอบ · คู่ ' + report.roundEven + ' · คี่ ' + report.roundOdd,
+          'ยอดลง ' + tableMoney(report.grossBet) + ' · ยอดจ่ายตามผล ' + tableMoney(report.payout),
+          'ฝาก ' + tableMoney(report.totalDep) + ' · ถอน ' + tableMoney(report.totalWd),
+        ].join('\n');
+        if (liff.isApiAvailable('shareTargetPicker')) {
+          button.disabled = true;
+          try { await liff.shareTargetPicker([{ type: 'text', text }]); }
+          catch { prompt('คัดลอกรายงานเพื่อส่งใน LINE', text); }
+          finally { button.disabled = false; }
+        } else prompt('คัดลอกรายงานเพื่อส่งใน LINE', text);
+        return;
+      }
       const title = memberId ? 'รายละเอียด ' + label + ' ของ ' + formatMemberCode(currentShopId, memberId)
         : kind ? 'สรุปยอดคงเหลือ ' + label + ' ทุกบัญชี' : 'รายงานประจำวันที่บัญชี ' + day;
       if (!day || button.disabled || !confirm('ส่ง' + title + ' ไปยัง ' + (partnerReportGroupName || 'กลุ่ม LINE หุ้นส่วน') + ' ใช่ไหม')) return;
@@ -3038,16 +3057,20 @@
 
     let legacyTablePayment;
     let legacyTablePaymentBusy = false;
-    async function openStaffTablePayment(parent, direction, desk, amount) {
+    async function openStaffTablePayment(parent, direction, desk, amount, preferredMethod) {
       if (legacyTablePaymentBusy) return;
       try {
         await tablePaymentsUi.openPayment({ parent, desk, direction, amount,
-          candidates: payableDesks(parent, direction),
+          candidates: payableDesks(parent, direction), preferredMethod,
           preferredRound: tableRound?.status === 'Ended' ? tableRound.id : undefined,
         });
       } catch (error) {
         if (!['TABLE_PAYMENT_HTTP_404','TABLE_PAYMENT_NOT_INSTALLED','TABLE_PAYMENT_UNAVAILABLE','NOT_FOUND'].includes(error.message)) {
           alert(tablePaymentsUi.message(error));
+          return;
+        }
+        if (preferredMethod === 'transfer') {
+          alert('ระบบรับ–จ่ายโอนยังเชื่อมต่อไม่ได้ กรุณาตรวจสถานะก่อนทำรายการ');
           return;
         }
         if (!desk) {
@@ -3347,6 +3370,8 @@
       }
       if (currentUserRole === 'MC') return;
       const tools = group();
+      if (physical.is_open) tools.append(button(currentUserRole === 'Operator' ? 'ดู QR เข้าโต๊ะ' : 'ดู / พิมพ์ QR เข้าโต๊ะ',
+        () => showQrCode(physical.table_no, true, deskName(physical))));
       const request = details => _supabase.tableGuest({ table_no: physical.table_no, ...details });
       const canManageGuests = currentUserRole !== 'Operator';
       const selected = children.find(child => child.table_no === selectedGuestBill);
@@ -3392,8 +3417,6 @@
             .eq('shop_id', shop).eq('table_no', physical.table_no);
           await loadTableList();
         }));
-        tools.append(button(currentUserRole === 'Operator' ? 'ดู QR' : 'ดู / พิมพ์ QR',
-          () => showQrCode(physical.table_no, true, deskName(physical))));
         if (canManageGuests) tools.append(button('เปลี่ยนลูกค้า · ออก QR ใหม่', async () => {
             if (confirm('ยกเลิก QR เดิมของโต๊ะนี้และออก QR ใหม่?') &&
                 await changes({ operation:'rotate' }, null) && physical.is_open && selectedTable === physical.table_no && currentShopId === shop) {
@@ -3864,9 +3887,15 @@
       }
       const settlement = settlementState(desk);
       if (settlement) {
-        actions.append(button((balance < 0 ? 'รับยอด ลูกค้า ' : 'จ่าย ลูกค้า ') + tableMoney(Math.abs(balance)),
-          () => openStaffTablePayment(physical, balance < 0 ? 'deposit' : 'withdraw', desk),
-          'table-status-' + settlement));
+        const direction = balance < 0 ? 'deposit' : 'withdraw';
+        const verb = balance < 0 ? 'รับ' : 'จ่าย';
+        const amountLabel = tableMoney(Math.abs(balance));
+        actions.append(
+          button(verb + 'เงินสด ' + amountLabel, () => openStaffTablePayment(physical, direction, desk, undefined, 'cash'),
+            'table-status-' + settlement),
+          button(verb + 'เงินโอน ' + amountLabel, () => openStaffTablePayment(physical, direction, desk, undefined, 'transfer'),
+            'table-status-' + settlement)
+        );
       }
     }
 
@@ -3955,7 +3984,7 @@
       const status = document.getElementById('tableShareStatus');
       status.textContent = '';
       try {
-        new QRCode(image, { text: url, width: 200, height: 200 });
+        if (!renderScannableQr(image, url, 280)) throw new Error('QR unavailable');
       } catch {
         status.textContent = 'แสดง QR ไม่สำเร็จ คัดลอกลิงก์ส่งให้ลูกค้าได้';
       }
@@ -3983,9 +4012,13 @@
       });
       document.getElementById('printQrExpires').textContent = 'ใช้ได้ถึง ' + expires + ' น.';
       const image = document.getElementById('printQrImage');
-      image.width = source.width;
-      image.height = source.height;
-      image.getContext('2d').drawImage(source, 0, 0);
+      const margin = 24;
+      image.width = source.width + 2 * margin;
+      image.height = source.height + 2 * margin;
+      const context = image.getContext('2d');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, image.width, image.height);
+      context.drawImage(source, margin, margin);
       printAdminArea('printAreaTableQr', 'Slip');
     }
 
