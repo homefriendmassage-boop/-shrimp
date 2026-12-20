@@ -97,7 +97,7 @@
     .card.even .progress-fill { background: var(--blue-main); width: 60%; box-shadow: 0 0 10px var(--blue-main); }
     .card.odd .progress-fill { background: var(--red-main); width: 40%; box-shadow: 0 0 10px var(--red-main); }
 
-    /* Total & Last Result */
+    /* Side balance and last result */
     .summary-card {
       background: #171925;
       border: 1px solid var(--card-border);
@@ -109,7 +109,9 @@
       margin-bottom: 20px;
     }
     .summary-label { font-size: 1.2rem; color: var(--text-muted); }
-    .summary-total { font-size: 2.2rem; font-weight: 700; color: var(--green-main); }
+    .summary-total { font-size: 2.2rem; font-weight: 700; color: var(--text-muted); }
+    .summary-card[data-needed-side="even"] .summary-total { color: var(--blue-main); }
+    .summary-card[data-needed-side="odd"] .summary-total { color: var(--red-main); }
 
     .last-result-card {
       background: #171925;
@@ -264,10 +266,9 @@
           </div>
         </div>
 
-        <!-- Total Summary -->
-        <div class="summary-card">
-          <div class="summary-label">ยอดเดิมพันรวมในบ่อ</div>
-          <div class="summary-total" id="totalAmount">฿0</div>
+        <div class="summary-card" id="sideBalance">
+          <div class="summary-label" id="sideBalanceLabel">ยอดเท่ากัน</div>
+          <div class="summary-total" id="sideBalanceAmount">฿0</div>
         </div>
 
         <!-- Last Result -->
@@ -521,6 +522,15 @@
       window.setPullToRefresh(refreshBoard);
     });
 
+    function renderSideBalance(totals) {
+      const difference = Math.round(Number(totals.even) * 100) - Math.round(Number(totals.odd) * 100);
+      const neededSide = difference === 0 ? '' : difference > 0 ? 'odd' : 'even';
+      const labels = { '': 'ยอดเท่ากัน', odd: 'ต้องการเพิ่มฝั่งคี่', even: 'ต้องการเพิ่มฝั่งคู่' };
+      document.getElementById('sideBalance').dataset.neededSide = neededSide;
+      set('sideBalanceLabel', labels[neededSide]);
+      set('sideBalanceAmount', money(Math.abs(difference) / 100));
+    }
+
     async function refreshBoard() {
       const session = boardSession;
       if (!session || boardRefreshSession === session) return;
@@ -545,7 +555,7 @@
           set(side + 'Count', totals[side + '_count'] + ' โต๊ะ/บิล');
           document.getElementById(side + 'Progress').style.width = (total ? Number(totals[side]) / total * 100 : 0) + '%';
         }
-        set('totalAmount', money(total));
+        renderSideBalance(totals);
         set('lastWeight', board.last_result ? board.last_result.weight + ' กรัม' : '—');
         set('lastWinner', board.last_result?.result || '—');
         document.getElementById('lastWinner').classList.toggle('odd', board.last_result?.result === 'คี่');
