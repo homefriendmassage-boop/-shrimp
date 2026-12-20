@@ -1936,6 +1936,7 @@
     // ==========================================
     let cachedReportData = {}; 
     let dailyCoverageSnapshot;
+    let dailyCoverageRequest = 0;
 
     function cashierReportLines(coverage) {
       const totals = coverage.channels;
@@ -2014,11 +2015,14 @@
 
     async function loadDailyCoverageReport(day) {
       const view = document.getElementById('dailyCoverageReport');
+      const request = ++dailyCoverageRequest;
+      const isCurrent = () => request === dailyCoverageRequest && document.getElementById('repDateSelector').value === day;
       dailyCoverageSnapshot = null;
       view.textContent = 'กำลังโหลด…';
       try {
         const { coverage } = await _supabase.coverageReport(day);
-        if (document.getElementById('repDateSelector').value !== day) return;
+        if (!isCurrent()) return;
+        if (!coverage?.channels?.wallet || !coverage?.channels?.table) throw new Error('COVERAGE_REPORT_FORMAT');
         view.replaceChildren();
         dailyCoverageSnapshot = { day, coverage, countedCash: null };
         renderCashierBreakdown(view, coverage);
@@ -2039,7 +2043,7 @@
           fees.textContent = 'ค่าน้ำยอดจับคู่ ' + tableMoney(totals.matched_fee) + ' · ค่าน้ำรับจบ ' + tableMoney(totals.coverage_fee)
             + ' · ค่าแนะนำ ' + tableMoney(totals.referral) + ' · ค่าน้ำสุทธิ ' + tableMoney(totals.net_fee);
           view.append(heading, detail, fees);
-          for (const person of totals.recipients) {
+          for (const person of totals.recipients ?? []) {
             const line = document.createElement('p');
             line.textContent = person.name + ' · รับจบ ' + tableMoney(person.covered) + ' · ได้ ' + tableMoney(person.won)
               + ' · เสีย ' + tableMoney(person.lost) + ' · ค่าน้ำที่หัก ' + tableMoney(person.fee) + ' · สุทธิ ' + tableMoney(person.pnl);
@@ -2050,7 +2054,25 @@
         total.textContent = 'รวมค่าน้ำสุทธิ ' + tableMoney(coverage.total_net_fee);
         view.append(total);
       } catch (error) {
-        if (document.getElementById('repDateSelector').value === day) view.textContent = 'โหลดรายงานรับจบไม่สำเร็จ';
+        if (!isCurrent()) return;
+        dailyCoverageSnapshot = null;
+        const code = /^[A-Z][A-Z0-9_]{2,60}$/.test(error.message) ? error.message : 'COVERAGE_REPORT_DISPLAY_FAILED';
+        const messages = {
+          LINE_AUTH_INVALID: 'เปิดหน้ารายงานใหม่จาก LINE เพื่อยืนยันบัญชี',
+          LINE_VERIFY_UNAVAILABLE: 'ระบบยืนยันบัญชี LINE ไม่ตอบกลับ กรุณาลองใหม่',
+          ADMIN_REQUIRED: 'บัญชีนี้ไม่มีสิทธิ์อ่านรายงานของร้าน',
+          ADMIN_API_TIMEOUT: 'เซิร์ฟเวอร์ตอบกลับช้า กรุณาลองใหม่',
+          TABLE_REPORT_UNAVAILABLE: 'ฐานข้อมูลสร้างรายงานไม่สำเร็จ กรุณาแจ้งผู้ดูแลให้ตรวจฟังก์ชันรายงานใน Supabase',
+          COVERAGE_REPORT_NOT_INSTALLED: 'กรุณาติดตั้งฟังก์ชันรายงานใน Supabase',
+          COVERAGE_REPORT_FORMAT: 'ข้อมูลที่ได้รับไม่ครบ กรุณาแจ้งผู้ดูแลให้ตรวจเวอร์ชันรายงาน',
+        };
+        view.textContent = (messages[code] || 'โหลดรายงานค่าน้ำไม่สำเร็จ') + ' [' + code + ']';
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'btn btn-outline';
+        retry.textContent = 'โหลดรายงานค่าน้ำอีกครั้ง';
+        retry.onclick = () => loadDailyCoverageReport(day);
+        view.append(document.createElement('br'), retry);
       }
     }
 

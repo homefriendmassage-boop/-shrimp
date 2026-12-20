@@ -1553,7 +1553,12 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         if (input.action === 'coverage_report') {
           if (typeof input.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input.day)) fail('TABLE_DATE_INVALID');
           const result = await db.rpc('daily_round_coverage_report', { p_shop: shopId, p_day: input.day });
-          if (result.error) fail('TABLE_REPORT_UNAVAILABLE', 500);
+          if (result.error) {
+            const code = result.error.code;
+            console.error('daily_round_coverage_report failed', { code, shop: shopId, day: input.day });
+            if (['PGRST202', '42883', '42P01', '42703'].includes(code)) fail('COVERAGE_REPORT_NOT_INSTALLED', 503);
+            fail('TABLE_REPORT_UNAVAILABLE', 500);
+          }
           return reply({ ok: true, coverage: result.data });
         }
         if (typeof input.round_id !== 'string' || input.round_id.length > 100) fail('INVALID_ROUND');
