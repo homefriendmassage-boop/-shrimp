@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="th" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10151c">
+  <title>กล้องถ่ายทอดสดบ่อตกกุ้ง</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body { background: #10151c; color: #edf2f7; }
+    .camera-page { max-width: 62rem; }
+    .camera-player { background: #080b0f; border: 1px solid #334155; }
+    .camera-player iframe { border: 0; }
+    .camera-controls .btn, #camera-tabs .btn { min-height: 44px; }
+    #camera-tabs .btn[aria-pressed="true"] { background: #adf1d3; border-color: #adf1d3; color: #103227; }
+    .live-badge { background: #50242b; color: #ffbec5; letter-spacing: .06em; }
+    [hidden] { display: none !important; }
+  </style>
+  <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+</head>
+<body>
+  <main class="container camera-page px-3 py-4 py-md-5">
+    <section id="camera-view" hidden aria-labelledby="site-name">
+      <header class="mb-3">
+        <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+          <span class="badge rounded-pill live-badge">LIVE</span>
+          <h1 id="site-name" class="h3 mb-0"></h1>
+        </div>
+        <p id="camera-name" class="text-body-secondary mb-0" aria-live="polite"></p>
+      </header>
+
+      <div id="camera-tabs" class="d-flex flex-wrap gap-2 mb-3" role="group" aria-label="เลือกกล้อง" hidden></div>
+      <div class="ratio ratio-16x9 camera-player rounded-3 overflow-hidden">
+        <iframe id="camera-frame" title="ภาพถ่ายทอดสดจากกล้อง"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+      </div>
+
+      <div class="camera-controls d-grid d-sm-flex gap-2 mt-3">
+        <button id="camera-refresh" type="button" class="btn btn-light px-3">รีเฟรช</button>
+        <a id="camera-youtube" class="btn btn-outline-light px-3" target="_blank" rel="noopener noreferrer">
+          เปิดดูในแอป YouTube
+        </a>
+      </div>
+      <p class="text-body-secondary small mt-3 mb-0">
+        หากภาพไม่ขึ้น ให้ตรวจสอบว่าช่องกำลังถ่ายทอดสด หรือลองกดรีเฟรชและเปิดดูในแอป YouTube
+      </p>
+      <p id="camera-status" class="visually-hidden" role="status"></p>
+    </section>
+    <section id="site-error" class="alert alert-warning" role="alert" hidden>
+      <h1 class="h5">เปิดหน้ากล้องไม่ได้</h1>
+      <p id="site-error-message" class="mb-0"></p>
+    </section>
+  </main>
+
+  <script>
+    // ใส่ LIFF ID จาก LINE Developers → LINE Login → LIFF → เลือกแอป
+    // ตั้ง Endpoint URL เป็น URL ของไฟล์นี้บน GitHub Pages เว้นว่างได้เมื่อต้องการทดสอบผ่านเว็บทั่วไป
+    const LIFF_ID = "";
+
+    // เปลี่ยนชื่อร้าน ชื่อกล้อง และ channelId ใน SITES ด้านล่าง
+    // เจ้าของช่องดู Channel ID ได้ที่ https://www.youtube.com/account_advanced
+    // ใช้รหัสช่องที่ขึ้นต้นด้วย UC จากข้อมูลช่อง YouTube ของกล้องแต่ละตัว หรือจาก URL /channel/UC…
+    const SITES = {
+      pondA: {
+        name: 'บ่อตกกุ้ง · สาขา A',
+        cameras: [
+          { name: 'กล้องบ่อกุ้ง', channelId: 'UCxxxxxxxxxxxxxxxxxxxxxx' },
+          { name: 'กล้องโซนชั่งกุ้ง', channelId: 'UCyyyyyyyyyyyyyyyyyyyyyy' },
+          { name: 'กล้องลานจอดรถ', channelId: 'UCzzzzzzzzzzzzzzzzzzzzzz' },
+        ],
+      },
+      pondB: {
+        name: 'บ่อตกกุ้ง · สาขา B',
+        cameras: [
+          { name: 'กล้องบ่อกุ้ง', channelId: 'UCaaaaaaaaaaaaaaaaaaaaaa' },
+        ],
+      },
+    };
+
+    function showCameraPage() {
+      const params = new URLSearchParams(window.location.search);
+      const siteKey = params.get('site');
+      const site = Object.hasOwn(SITES, siteKey) ? SITES[siteKey] : null;
+      if (!site) {
+        document.getElementById('site-error-message').textContent = siteKey
+          ? 'ไม่พบสาขาที่ระบุ กรุณาเปิดลิงก์กล้องของสาขาจากร้านอีกครั้ง'
+          : 'ลิงก์นี้ยังไม่ได้ระบุสาขา กรุณาเปิดลิงก์กล้องที่ร้านส่งให้';
+        document.getElementById('site-error').hidden = false;
+        return;
+      }
+
+      const frame = document.getElementById('camera-frame');
+      const youtube = document.getElementById('camera-youtube');
+      const cameraName = document.getElementById('camera-name');
+      const tabs = document.getElementById('camera-tabs');
+      const status = document.getElementById('camera-status');
+      const requestedCamera = params.get('cam');
+      const index = /^\d+$/.test(requestedCamera ?? '') ? Number(requestedCamera) : 0;
+      let cameraIndex = index < site.cameras.length ? index : 0;
+
+      document.getElementById('site-name').textContent = site.name;
+      document.title = 'กล้องถ่ายทอดสด · ' + site.name;
+      const cameraButtons = site.cameras.map((camera, cameraNumber) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-outline-light';
+        button.textContent = camera.name;
+        button.addEventListener('click', () => {
+          if (cameraNumber === cameraIndex) return;
+          cameraIndex = cameraNumber;
+          renderCamera();
+        });
+        return button;
+      });
+      if (cameraButtons.length > 1) {
+        tabs.append(...cameraButtons);
+        tabs.hidden = false;
+      }
+
+      function renderCamera() {
+        const camera = site.cameras[cameraIndex];
+        const embed = new URL('https://www.youtube.com/embed/live_stream');
+        embed.search = new URLSearchParams({
+          channel: camera.channelId, autoplay: '1', mute: '1', playsinline: '1', rel: '0',
+        }).toString();
+        cameraName.textContent = camera.name;
+        frame.title = 'ภาพถ่ายทอดสด · ' + site.name + ' · ' + camera.name;
+        frame.src = embed.href;
+        youtube.href = 'https://www.youtube.com/channel/' + encodeURIComponent(camera.channelId) + '/live';
+        cameraButtons.forEach((button, number) => {
+          button.setAttribute('aria-pressed', String(number === cameraIndex));
+        });
+      }
+
+      document.getElementById('camera-refresh').addEventListener('click', () => {
+        renderCamera();
+        status.textContent = 'โหลดภาพจาก ' + site.cameras[cameraIndex].name + ' ใหม่แล้ว';
+      });
+      document.getElementById('camera-view').hidden = false;
+      renderCamera();
+    }
+
+    async function initializeLiff() {
+      if (!LIFF_ID) return;
+      try {
+        await window.liff.init({ liffId: LIFF_ID });
+      } catch (error) {
+        console.warn('เปิดใช้งาน LINE LIFF ไม่สำเร็จ', error);
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      showCameraPage();
+      void initializeLiff();
+    });
+  </script>
+</body>
+</html>
