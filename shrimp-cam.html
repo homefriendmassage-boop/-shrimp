@@ -65,7 +65,7 @@
       pondA: {
         name: 'บ่อตกกุ้งบิ๊กแบร์',
         cameras: [
-          { name: 'กล้องบ่อกุ้ง', channelId: 'UCp6WdrgLGC4BY_GE90Z1Enw' },
+          { name: 'กล้องบ่อกุ้ง', channelId: 'UCp6WdrgLGC4BY_GE90Z1Enw', testVideoId: 'Nmx3Q5Q-e_Y' },
         ],
       },
       pondB: {
@@ -118,14 +118,18 @@
 
       function renderCamera() {
         const camera = site.cameras[cameraIndex];
-        const embed = new URL('https://www.youtube.com/embed/live_stream');
+        // ใช้ test=1 เพื่อทดสอบไลฟ์รายการที่ระบุโดยตรง ลิงก์ปกติใช้ไลฟ์ประจำช่อง
+        const videoId = params.get('test') === '1' ? camera.testVideoId : null;
+        const embed = new URL('https://www.youtube.com/embed/' + (videoId || 'live_stream'));
         embed.search = new URLSearchParams({
-          channel: camera.channelId, autoplay: '1', mute: '1', playsinline: '1', rel: '0',
+          autoplay: '1', mute: '1', playsinline: '1', rel: '0',
         }).toString();
-        cameraName.textContent = camera.name;
+        if (!videoId) embed.searchParams.set('channel', camera.channelId);
+        cameraName.textContent = camera.name + (videoId ? ' · ทดสอบไลฟ์นี้' : '');
         frame.title = 'ภาพถ่ายทอดสด · ' + site.name + ' · ' + camera.name;
         frame.src = embed.href;
-        youtube.href = 'https://www.youtube.com/channel/' + encodeURIComponent(camera.channelId) + '/live';
+        youtube.href = videoId ? 'https://www.youtube.com/watch?v=' + encodeURIComponent(videoId)
+          : 'https://www.youtube.com/channel/' + encodeURIComponent(camera.channelId) + '/live';
         cameraButtons.forEach((button, number) => {
           button.setAttribute('aria-pressed', String(number === cameraIndex));
         });
