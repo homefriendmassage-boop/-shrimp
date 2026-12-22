@@ -1026,6 +1026,20 @@
     let playerCameraRequest = 0;
     let playerCameraTimer;
 
+    function legacyPlayerCameraVideoId() {
+      const href = document.getElementById('liveWatchLink').getAttribute('href');
+      if (!href) return '';
+      try {
+        const url = new URL(href);
+        if (url.protocol !== 'https:') return '';
+        const id = url.hostname === 'youtu.be' ? url.pathname.slice(1)
+          : ['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(url.hostname)
+            ? url.pathname === '/watch' ? url.searchParams.get('v') : /^\/(?:live|embed)\/([\w-]+)\/?$/.exec(url.pathname)?.[1]
+            : null;
+        return /^[A-Za-z0-9_-]{11}$/.test(id ?? '') ? id : '';
+      } catch { return ''; }
+    }
+
     async function loadPlayerCamera(shopId, enabled) {
       const request = ++playerCameraRequest;
       const panel = document.getElementById('playerCamera');
@@ -1037,6 +1051,9 @@
         playerCameraSource = null;
         return;
       }
+      panel.hidden = false;
+      let camera;
+      let liveStatus;
       try {
         const response = await fetch(supabaseUrl + '/functions/v1/admin-api', {
           method: 'POST',
@@ -1044,37 +1061,36 @@
           body: JSON.stringify({ action: 'public_shop_camera', shop_id: shopId }),
           signal: playerTimeoutSignal(6000),
         });
-        if (!response.ok) throw new Error('SHOP_CAMERA_UNAVAILABLE');
-        const { camera, live_status } = await response.json();
-        if (request !== playerCameraRequest || shopId !== currentShopId) return;
-        panel.hidden = false;
-        document.getElementById('playerCameraTitle').textContent = camera.camera_name || 'กล้องถ่ายทอดสด';
-        const videoId = /^[A-Za-z0-9_-]{11}$/.test(camera.live_video_id ?? '') ? camera.live_video_id : '';
-        const unverified = live_status === undefined || live_status === 'unknown' || live_status === 'unconfigured';
-        const stream = new URL('https://www.youtube.com/embed/' + (videoId || 'live_stream'));
-        stream.search = 'autoplay=1&mute=1&playsinline=1&rel=0';
-        if (!videoId && /^UC[A-Za-z0-9_-]{22}$/.test(camera.channel_id ?? '')) {
-          stream.searchParams.set('channel', camera.channel_id);
+        if (response.ok) {
+          const data = await response.json();
+          camera = data.camera;
+          liveStatus = data.live_status;
         }
-        const next = (live_status === 'online' || unverified) && (videoId || stream.searchParams.has('channel'))
-          ? stream.href : null;
-        if (next !== playerCameraSource) {
-          const stillOpen = wasOpen && !document.getElementById('playerCameraVideo').hidden;
-          playerCameraSource = next;
-          setPlayerCameraOpen(false);
-          if (stillOpen && next) setPlayerCameraOpen(true);
-        }
-        status.hidden = Boolean(next) && !unverified;
-        status.textContent = live_status === 'offline' ? 'OFFLINE · ยังไม่มีภาพสด'
-          : live_status === 'unconfigured' ? 'ยังไม่ได้ระบุลิงก์ไลฟ์สด'
-          : live_status === 'unavailable' ? 'ไลฟ์นี้ยังเปิดดูในแอปไม่ได้' : 'ยังตรวจสอบสถานะไลฟ์ไม่ได้';
-      } catch {
-        if (request !== playerCameraRequest || shopId !== currentShopId || panel.hidden) return;
-        playerCameraSource = null;
-        setPlayerCameraOpen(false);
-        status.hidden = false;
-        status.textContent = 'ยังตรวจสอบสถานะไลฟ์ไม่ได้';
+      } catch { /* The shop's existing viewing link remains available. */ }
+      if (request !== playerCameraRequest || shopId !== currentShopId) return;
+
+      document.getElementById('playerCameraTitle').textContent = camera?.camera_name || 'กล้องถ่ายทอดสด';
+      const configuredId = camera?.live_video_id ?? '';
+      const videoId = /^[A-Za-z0-9_-]{11}$/.test(configuredId) ? configuredId : legacyPlayerCameraVideoId();
+      const stream = new URL('https://www.youtube.com/embed/' + (videoId || 'live_stream'));
+      stream.search = 'autoplay=1&mute=1&playsinline=1&rel=0';
+      if (!videoId && /^UC[A-Za-z0-9_-]{22}$/.test(camera?.channel_id ?? '')) {
+        stream.searchParams.set('channel', camera.channel_id);
       }
+      const blocked = liveStatus === 'offline' || liveStatus === 'unavailable';
+      const next = !blocked && (videoId || stream.searchParams.has('channel')) ? stream.href : null;
+      if (next !== playerCameraSource) {
+        const stillOpen = wasOpen && !document.getElementById('playerCameraVideo').hidden;
+        playerCameraSource = next;
+        setPlayerCameraOpen(false);
+        if (stillOpen && next) setPlayerCameraOpen(true);
+      }
+      status.dataset.playbackBlocked = String(blocked);
+      status.hidden = liveStatus === 'online' && Boolean(next);
+      status.textContent = liveStatus === 'offline' ? 'OFFLINE · ยังไม่มีภาพสด'
+        : liveStatus === 'unavailable' ? 'ไลฟ์นี้ยังเปิดดูในแอปไม่ได้'
+        : next ? 'ยังตรวจสอบสถานะไลฟ์ไม่ได้'
+        : 'ยังไม่มีลิงก์ YouTube สำหรับเล่นในกรอบนี้';
     }
 
     function setPlayerCameraOpen(open) {
@@ -1103,19 +1119,28 @@
     document.getElementById('playerCameraToggle').onclick = async event => {
       const open = event.currentTarget.getAttribute('aria-expanded') !== 'true';
       if (!playerCameraSource) await loadPlayerCamera(currentShopId, true);
-      if (!document.getElementById('bettingView').classList.contains('hidden')) setPlayerCameraOpen(open);
+      if (document.getElementById('bettingView').classList.contains('hidden')) return;
+      if (playerCameraSource || !open) setPlayerCameraOpen(open);
+      else {
+        const status = document.getElementById('playerCameraStatus');
+        if (status.dataset.playbackBlocked !== 'true') showExistingLiveLink();
+      }
     };
 
     function openLive() {
       const panel = document.getElementById('playerCamera');
       if (!panel.hidden) {
         switchTab('bet');
-        if (playerCameraSource) setPlayerCameraOpen(true);
-        else void loadPlayerCamera(currentShopId, true);
+        const toggle = document.getElementById('playerCameraToggle');
+        if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
         panel.scrollIntoView({ block: 'nearest' });
         document.getElementById('playerCameraToggle').focus({ preventScroll: true });
         return;
       }
+      showExistingLiveLink();
+    }
+
+    function showExistingLiveLink() {
       switchTab('live');
       const link = document.getElementById('liveWatchLink');
       if (link.hidden) return;
