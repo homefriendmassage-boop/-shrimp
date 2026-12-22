@@ -653,8 +653,20 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         return reply({ ok: true, board: result.data });
       }
       if (input.action === 'player_entry') return reply(await playerEntry(shopId));
-      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'wallet_notice_open', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_history', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
-      if (!['platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
+      if (input.action === 'public_shop_camera') {
+        if (!/^SHOP_[0-9]{3,24}$/.test(shopId)) fail('SHOP_INVALID');
+        const db = database();
+        const shop = await db.from('shops').select('shop_name,status').eq('shop_id', shopId).maybeSingle();
+        if (shop.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
+        if (!shop.data || String(shop.data.status).toLowerCase() !== 'active') fail('SHOP_NOT_AVAILABLE', 404);
+        const camera = await db.from('shop_camera_settings').select('camera_name,channel_id,live_video_id')
+          .eq('shop_id', shopId).maybeSingle();
+        if (camera.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
+        if (!camera.data) fail('SHOP_CAMERA_NOT_CONFIGURED', 404);
+        return reply({ ok: true, shop_name: shop.data.shop_name || shopId, camera: camera.data });
+      }
+      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'wallet_notice_open', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_history', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
+      if (!['platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
       const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
       const teamInvite = input.action === 'promoter_team_invite';
       const staffLinkNative = input.action === 'staff_line_link' && ['preview','accept'].includes(input.operation);
@@ -894,6 +906,32 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         const saved = await db.from('shops').update(values).eq('shop_id', target).select('shop_id').maybeSingle();
         if (saved.error || !saved.data) fail('SHOP_PORTAL_UNAVAILABLE', 500);
         return reply({ ok: true });
+      }
+      if (input.action === 'platform_shop_camera') {
+        if (!await canCreateShop()) fail('PLATFORM_ADMIN_REQUIRED', 403);
+        const target = input.target_shop_id;
+        if (typeof target !== 'string' || !/^SHOP_[0-9]{3,24}$/.test(target)) fail('SHOP_INVALID');
+        const shop = await db.from('shops').select('shop_id').eq('shop_id', target).maybeSingle();
+        if (shop.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
+        if (!shop.data) fail('SHOP_NOT_AVAILABLE', 404);
+        const columns = 'camera_name,channel_id,live_video_id';
+        let result;
+        if (input.operation === 'save') {
+          const cameraName = typeof input.camera_name === 'string' ? input.camera_name.trim() : '';
+          const channelId = typeof input.channel_id === 'string' ? input.channel_id.trim() : '';
+          const videoId = input.live_video_id === '' ? null : input.live_video_id;
+          if (!cameraName || cameraName.length > 80 || !/^UC[A-Za-z0-9_-]{22}$/.test(channelId) ||
+              (videoId !== null && (typeof videoId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(videoId)))) {
+            fail('SHOP_CAMERA_INVALID');
+          }
+          result = await db.from('shop_camera_settings').upsert({
+            shop_id: target, camera_name: cameraName, channel_id: channelId, live_video_id: videoId,
+          }, { onConflict: 'shop_id' }).select(columns).single();
+        } else if (input.operation === 'read') {
+          result = await db.from('shop_camera_settings').select(columns).eq('shop_id', target).maybeSingle();
+        } else fail('INVALID_ACTION');
+        if (result.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
+        return reply({ ok: true, camera: result.data });
       }
       if (input.action === 'platform_player_liff') {
         if (!await canCreateShop()) fail('PLATFORM_ADMIN_REQUIRED', 403);

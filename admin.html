@@ -1099,7 +1099,7 @@
             return;
           }
           if (new URLSearchParams(location.search).get('saas') === '1' || urlParams.get('saas') === '1') {
-            const { mountSaasAdmin } = await import('./saas-admin.js?v=portal-recovery');
+            const { mountSaasAdmin } = await import('./saas-admin.js?v=shop-camera');
             await mountSaasAdmin();
             return;
           }

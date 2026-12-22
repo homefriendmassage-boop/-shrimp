@@ -17,6 +17,19 @@ export function filterSaasShops(entries, status, plan) {
   });
 }
 
+export function parseCameraVideoId(value) {
+  if (!value) return '';
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:') return null;
+    const id = url.hostname === 'youtu.be' ? url.pathname.slice(1)
+      : ['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(url.hostname)
+        ? url.pathname === '/watch' ? url.searchParams.get('v') : /^\/live\/([\w-]+)\/?$/.exec(url.pathname)?.[1]
+        : null;
+    return /^[A-Za-z0-9_-]{11}$/.test(id ?? '') ? id : null;
+  } catch { return null; }
+}
+
 export async function mountSaasAdmin() {
   document.title = 'แอดมิน SaaS · บ่อกุ้ง';
   const shell = document.createElement('div');
@@ -44,6 +57,10 @@ export async function mountSaasAdmin() {
     button[data-opening="true"] { background: #155c3c; border-color: #26875a; }
     .shop-actions { display: flex; gap: 8px; flex-wrap: wrap; }
     .shop-actions a { min-height: 44px; display: inline-flex; align-items: center; padding: 8px 14px; border: 1px solid #657084; border-radius: 8px; color: inherit; text-decoration: none; }
+    #camera-dialog { width: min(92vw, 520px); border: 1px solid #657084; border-radius: 12px; background: #1d2230; color: inherit; }
+    #camera-dialog form { display: grid; gap: 12px; }
+    #camera-dialog input { min-height: 44px; width: 100%; padding: 8px; font: inherit; border: 1px solid #657084; border-radius: 8px; background: #131620; color: inherit; }
+    #camera-dialog p { overflow-wrap: anywhere; }
     button:disabled { opacity: .65; cursor: wait; }
     @media (max-width: 430px) { li { grid-template-columns: 1fr; gap: 10px; } }
   </style>
@@ -74,6 +91,20 @@ export async function mountSaasAdmin() {
     </div>
     <p id="count" role="status" hidden></p>
     <ul id="shops" aria-label="ร้านในแพลตฟอร์ม" hidden></ul>
+    <dialog id="camera-dialog" aria-labelledby="camera-title">
+      <form id="camera-form">
+        <h2 id="camera-title">ตั้งค่ากล้อง</h2>
+        <label>ชื่อกล้อง <input name="camera_name" required maxlength="80"></label>
+        <label>YouTube Channel ID <input name="channel_id" required pattern="UC[A-Za-z0-9_\\-]{22}" autocomplete="off"></label>
+        <label>ลิงก์ไลฟ์สด (ถ้ามี) <input name="live_url" type="url" placeholder="https://youtube.com/live/…"></label>
+        <a id="camera-open" target="_blank" rel="noopener">เปิดหน้ากล้องของร้าน</a>
+        <p id="camera-result" role="status"></p>
+        <div class="shop-actions">
+          <button id="camera-save" type="submit">บันทึก</button>
+          <button id="camera-close" type="button">ปิด</button>
+        </div>
+      </form>
+    </dialog>
   </main>`;
   document.body.replaceChildren(shell);
 
@@ -121,6 +152,72 @@ export async function mountSaasAdmin() {
       return request('platform_shop_portal');
     }
   }
+
+  const cameraDialog = view.getElementById('camera-dialog');
+  const cameraForm = view.getElementById('camera-form');
+  const cameraSave = view.getElementById('camera-save');
+  const cameraResult = view.getElementById('camera-result');
+  let cameraShop;
+  let cameraRequest = 0;
+  const cameraErrors = {
+    SHOP_CAMERA_UNAVAILABLE: 'ระบบตั้งค่ากล้องยังไม่พร้อม กรุณาตรวจการติดตั้ง SQL',
+    INVALID_ACTION: 'กรุณาอัปเดต admin-api ก่อนใช้งานตั้งค่ากล้อง',
+    PLATFORM_ADMIN_REQUIRED: 'บัญชีนี้ไม่มีสิทธิ์ตั้งค่ากล้องของแพลตฟอร์ม',
+    SHOP_CAMERA_INVALID: 'กรุณาตรวจชื่อกล้อง รหัสช่อง และลิงก์ไลฟ์',
+  };
+  view.getElementById('camera-close').onclick = () => cameraDialog.close();
+  cameraDialog.addEventListener('close', () => { cameraRequest++; });
+
+  async function openCameraSettings(shop) {
+    const version = ++cameraRequest;
+    cameraShop = shop.shop_id;
+    cameraForm.reset();
+    view.getElementById('camera-title').textContent = 'ตั้งค่ากล้อง · ' + (shop.shop_name || cameraShop);
+    const link = new URL('https://liff.line.me/2012751848-Keq1lYzM');
+    link.search = new URLSearchParams({ site: cameraShop, cam: '0' });
+    view.getElementById('camera-open').href = link.href;
+    cameraSave.disabled = true;
+    cameraResult.textContent = 'กำลังโหลด…';
+    cameraDialog.showModal();
+    try {
+      const { camera } = await request('platform_shop_camera', { target_shop_id: cameraShop, operation: 'read' });
+      if (version !== cameraRequest || !cameraDialog.open) return;
+      cameraForm.elements.camera_name.value = camera?.camera_name || 'กล้องบ่อกุ้ง';
+      cameraForm.elements.channel_id.value = camera?.channel_id || '';
+      cameraForm.elements.live_url.value = camera?.live_video_id ? 'https://www.youtube.com/live/' + camera.live_video_id : '';
+      cameraResult.textContent = '';
+      cameraSave.disabled = false;
+    } catch (error) {
+      if (version === cameraRequest && cameraDialog.open) cameraResult.textContent =
+        cameraErrors[error.message] || 'โหลดค่ากล้องไม่สำเร็จ กรุณาลองใหม่';
+    }
+  }
+
+  cameraForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (cameraSave.disabled) return;
+    const videoId = parseCameraVideoId(cameraForm.elements.live_url.value.trim());
+    if (videoId === null) {
+      cameraResult.textContent = 'กรุณาใช้ลิงก์ดูไลฟ์จากปุ่มแชร์ใน YouTube';
+      return;
+    }
+    const version = cameraRequest;
+    cameraSave.disabled = true;
+    cameraResult.textContent = 'กำลังบันทึก…';
+    try {
+      await request('platform_shop_camera', {
+        target_shop_id: cameraShop, operation: 'save',
+        camera_name: cameraForm.elements.camera_name.value,
+        channel_id: cameraForm.elements.channel_id.value, live_video_id: videoId,
+      });
+      if (version === cameraRequest && cameraDialog.open) cameraResult.textContent = 'บันทึกค่ากล้องแล้ว';
+    } catch (error) {
+      if (version === cameraRequest && cameraDialog.open) cameraResult.textContent =
+        cameraErrors[error.message] || 'บันทึกไม่สำเร็จ กรุณาลองใหม่';
+    } finally {
+      if (version === cameraRequest && cameraDialog.open) cameraSave.disabled = false;
+    }
+  });
 
   function renderShops() {
     const entries = filterSaasShops(allShops, statusFilter.value, planFilter.value);
@@ -173,7 +270,11 @@ export async function mountSaasAdmin() {
       const reset = document.createElement('a');
       reset.href = settings.href + '&reset_finance=1';
       reset.textContent = 'รีเซ็ตยอดทดสอบ';
-      actions.append(control, settings, notices, reset);
+      const camera = document.createElement('button');
+      camera.type = 'button';
+      camera.textContent = 'ตั้งค่ากล้อง';
+      camera.onclick = () => void openCameraSettings(shop);
+      actions.append(control, settings, camera, notices, reset);
       row.append(details, actions);
       shops.append(row);
     }

@@ -16,10 +16,12 @@
     .live-badge { background: #50242b; color: #ffbec5; letter-spacing: .06em; }
     [hidden] { display: none !important; }
   </style>
+  <script src="config.js?v=member-code-1"></script>
   <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 </head>
 <body>
   <main class="container camera-page px-3 py-4 py-md-5">
+    <p id="camera-loading" role="status">กำลังโหลดค่ากล้อง…</p>
     <section id="camera-view" hidden aria-labelledby="site-name">
       <header class="mb-3">
         <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
@@ -76,14 +78,53 @@
       },
     };
 
-    function showCameraPage() {
+    async function readShopCamera(shopId) {
+      const response = await fetch(APP_CONFIG.SUPABASE_URL + '/functions/v1/admin-api', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', apikey: APP_CONFIG.SUPABASE_ANON_KEY },
+        body: JSON.stringify({ action: 'public_shop_camera', shop_id: shopId }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.code || 'SHOP_CAMERA_UNAVAILABLE');
+      const camera = data.camera;
+      return {
+        name: data.shop_name,
+        cameras: [{
+          name: camera.camera_name, channelId: camera.channel_id, liveVideoId: camera.live_video_id,
+          testVideoId: shopId === 'SHOP_005' ? SITES.pondA.cameras[0].testVideoId : null,
+        }],
+      };
+    }
+
+    async function showCameraPage() {
       const params = new URLSearchParams(window.location.search);
+      const state = params.get('liff.state');
+      if (!params.has('site') && state?.includes('?')) {
+        for (const [key, value] of new URLSearchParams(state.slice(state.indexOf('?') + 1))) {
+          if (!params.has(key)) params.set(key, value);
+        }
+      }
       const siteKey = params.get('site');
-      const site = Object.hasOwn(SITES, siteKey) ? SITES[siteKey] : null;
+      let site = Object.hasOwn(SITES, siteKey) ? SITES[siteKey] : null;
+      let errorCode;
+      const shopId = siteKey === 'pondA' ? 'SHOP_005' : siteKey;
+      if (/^SHOP_[0-9]{3,24}$/.test(shopId ?? '')) {
+        try { site = await readShopCamera(shopId); }
+        catch (error) {
+          errorCode = error.message;
+          const unavailable = !['SHOP_NOT_AVAILABLE', 'SHOP_CAMERA_NOT_CONFIGURED'].includes(errorCode);
+          site = unavailable && (siteKey === 'pondA' || (shopId === 'SHOP_005' && errorCode === 'INVALID_ACTION'))
+            ? SITES.pondA : null;
+        }
+      }
+      document.getElementById('camera-loading').hidden = true;
       if (!site) {
-        document.getElementById('site-error-message').textContent = siteKey
-          ? 'ไม่พบสาขาที่ระบุ กรุณาเปิดลิงก์กล้องของสาขาจากร้านอีกครั้ง'
-          : 'ลิงก์นี้ยังไม่ได้ระบุสาขา กรุณาเปิดลิงก์กล้องที่ร้านส่งให้';
+        const error = document.getElementById('site-error-message');
+        error.textContent = !siteKey ? 'ลิงก์นี้ยังไม่ได้ระบุร้าน กรุณาเปิดลิงก์กล้องที่ร้านส่งให้'
+          : errorCode === 'SHOP_CAMERA_NOT_CONFIGURED' ? 'ร้านนี้ยังไม่ได้ตั้งค่ากล้อง'
+          : errorCode && errorCode !== 'SHOP_NOT_AVAILABLE' ? 'โหลดค่ากล้องไม่ได้ กรุณาลองเปิดลิงก์ใหม่'
+          : 'ไม่พบร้านที่ระบุหรือร้านปิดบริการ กรุณาตรวจลิงก์กล้องของร้าน';
         document.getElementById('site-error').hidden = false;
         return;
       }
@@ -119,13 +160,14 @@
       function renderCamera() {
         const camera = site.cameras[cameraIndex];
         // ใช้ test=1 เพื่อทดสอบไลฟ์รายการที่ระบุโดยตรง ลิงก์ปกติใช้ไลฟ์ประจำช่อง
-        const videoId = params.get('test') === '1' ? camera.testVideoId : null;
+        const testVideo = params.get('test') === '1' ? camera.testVideoId : null;
+        const videoId = testVideo || camera.liveVideoId;
         const embed = new URL('https://www.youtube.com/embed/' + (videoId || 'live_stream'));
         embed.search = new URLSearchParams({
           autoplay: '1', mute: '1', playsinline: '1', rel: '0',
         }).toString();
         if (!videoId) embed.searchParams.set('channel', camera.channelId);
-        cameraName.textContent = camera.name + (videoId ? ' · ทดสอบไลฟ์นี้' : '');
+        cameraName.textContent = camera.name + (testVideo ? ' · ทดสอบไลฟ์นี้' : '');
         frame.title = 'ภาพถ่ายทอดสด · ' + site.name + ' · ' + camera.name;
         frame.src = embed.href;
         youtube.href = videoId ? 'https://www.youtube.com/watch?v=' + encodeURIComponent(videoId)
@@ -153,7 +195,7 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
-      showCameraPage();
+      void showCameraPage();
       void initializeLiff();
     });
   </script>
