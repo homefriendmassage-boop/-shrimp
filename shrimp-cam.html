@@ -83,7 +83,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json', apikey: APP_CONFIG.SUPABASE_ANON_KEY },
         body: JSON.stringify({ action: 'public_shop_camera', shop_id: shopId }),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(12000),
       });
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.code || 'SHOP_CAMERA_UNAVAILABLE');

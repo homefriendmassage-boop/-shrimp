@@ -1024,7 +1024,7 @@
 
     let playerCameraSource;
     let playerCameraRequest = 0;
-    let playerCameraTimer;
+    let playerCameraEnabled = false;
 
     function legacyPlayerCameraVideoId() {
       const href = document.getElementById('liveWatchLink').getAttribute('href');
@@ -1042,6 +1042,7 @@
 
     async function loadPlayerCamera(shopId, enabled) {
       const request = ++playerCameraRequest;
+      playerCameraEnabled = enabled;
       const panel = document.getElementById('playerCamera');
       const status = document.getElementById('playerCameraStatus');
       const wasOpen = !document.getElementById('playerCameraVideo').hidden;
@@ -1054,17 +1055,19 @@
       panel.hidden = false;
       let camera;
       let liveStatus;
+      let automaticLive = false;
       try {
         const response = await fetch(supabaseUrl + '/functions/v1/admin-api', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', apikey: supabaseKey },
           body: JSON.stringify({ action: 'public_shop_camera', shop_id: shopId }),
-          signal: playerTimeoutSignal(6000),
+          signal: playerTimeoutSignal(12000),
         });
         if (response.ok) {
           const data = await response.json();
           camera = data.camera;
           liveStatus = data.live_status;
+          automaticLive = data.automatic_live === true;
         }
       } catch { /* The shop's existing viewing link remains available. */ }
       if (request !== playerCameraRequest || shopId !== currentShopId) return;
@@ -1077,7 +1080,7 @@
       if (!videoId && /^UC[A-Za-z0-9_-]{22}$/.test(camera?.channel_id ?? '')) {
         stream.searchParams.set('channel', camera.channel_id);
       }
-      const blocked = liveStatus === 'offline' || liveStatus === 'unavailable';
+      const blocked = liveStatus === 'offline' || liveStatus === 'unavailable' || (automaticLive && liveStatus !== 'online');
       const next = !blocked && (videoId || stream.searchParams.has('channel')) ? stream.href : null;
       if (next !== playerCameraSource) {
         const stillOpen = wasOpen && !document.getElementById('playerCameraVideo').hidden;
@@ -1106,15 +1109,17 @@
         frame.src = playerCameraSource;
         video.append(frame);
       }
-      clearInterval(playerCameraTimer);
-      if (open) playerCameraTimer = setInterval(() => {
-        if (!document.hidden) void loadPlayerCamera(currentShopId, true);
-      }, 60000);
       if (!open) video.replaceChildren();
       video.hidden = !open;
       toggle.textContent = open ? 'ย่อ' : 'ดูสด';
       toggle.setAttribute('aria-expanded', String(open));
     }
+
+    setInterval(() => {
+      if (playerCameraEnabled && !document.hidden && !document.getElementById('bettingView').classList.contains('hidden')) {
+        void loadPlayerCamera(currentShopId, true);
+      }
+    }, 60000);
 
     document.getElementById('playerCameraToggle').onclick = async event => {
       const open = event.currentTarget.getAttribute('aria-expanded') !== 'true';
