@@ -166,6 +166,7 @@
         const embed = new URL('https://www.youtube.com/embed/' + (videoId || 'live_stream'));
         embed.search = new URLSearchParams({
           autoplay: '1', mute: '1', playsinline: '1', rel: '0',
+          enablejsapi: '1', origin: window.location.origin,
         }).toString();
         if (!videoId) embed.searchParams.set('channel', camera.channelId);
         cameraName.textContent = camera.name + (testVideo ? ' · ทดสอบไลฟ์นี้' : '');
@@ -180,6 +181,7 @@
           : 'ยังยืนยันภาพสดไม่ได้ กรุณาตรวจลิงก์ไลฟ์ใน YouTube Studio';
         if (confirmed || legacy) {
           if (frame.src !== embed.href) frame.src = embed.href;
+          connectPlayer();
         } else {
           frame.removeAttribute('src');
         }
@@ -190,13 +192,33 @@
         });
       }
 
+      let player;
+      let lastProgressAt = Date.now();
+      let lastPosition;
+      function connectPlayer() {
+        if (player || !frame.getAttribute('src') || !window.YT?.Player) return;
+        player = new window.YT.Player(frame, {
+          events: {
+            onStateChange: () => { lastProgressAt = Date.now(); },
+          },
+        });
+      }
+      window.onYouTubeIframeAPIReady = connectPlayer;
+      const playerApi = document.createElement('script');
+      playerApi.src = 'https://www.youtube.com/iframe_api';
+      document.head.append(playerApi);
+
       let checking = false;
       async function refreshCamera(reload = false) {
         if (checking) return;
         checking = true;
         try {
           if (/^SHOP_[0-9]{3,24}$/.test(shopId ?? '')) site = await readShopCamera(shopId);
-          if (reload) frame.removeAttribute('src');
+          if (reload) {
+            lastProgressAt = Date.now();
+            lastPosition = undefined;
+            frame.removeAttribute('src');
+          }
         } catch {
           site = { ...site, liveStatus: 'unknown' };
         } finally {
@@ -208,6 +230,24 @@
       setInterval(() => {
         if (!document.hidden) void refreshCamera();
       }, 60000);
+      document.addEventListener('visibilitychange', () => {
+        lastProgressAt = Date.now();
+        if (!document.hidden) void refreshCamera();
+      });
+      window.addEventListener('online', () => {
+        if (!document.hidden) void refreshCamera(true);
+      });
+      setInterval(() => {
+        if (document.hidden || !frame.getAttribute('src') || !player?.getPlayerState || !player.getCurrentTime) return;
+        const state = player.getPlayerState();
+        const position = player.getCurrentTime();
+        if (position !== lastPosition || ![1, 3].includes(state)) {
+          lastPosition = position;
+          lastProgressAt = Date.now();
+        } else if (Date.now() - lastProgressAt >= 30000) {
+          void refreshCamera(true);
+        }
+      }, 5000);
       document.getElementById('camera-view').hidden = false;
       renderCamera();
     }
