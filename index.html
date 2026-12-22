@@ -147,6 +147,7 @@
     .player-camera { margin: 0 0 16px; padding: 12px; border: 1px solid var(--card-border); border-radius: 12px; background: var(--bg-panel); scroll-margin-top: 12px; }
     .player-camera[hidden], #playerCameraVideo[hidden] { display: none; }
     .player-camera-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .player-camera-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
     .player-camera h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
     .player-camera button { flex-shrink: 0; min-height: 44px; padding: 6px 14px; border: 1px solid #536d98; border-radius: 8px; background: #263958; color: white; font: inherit; cursor: pointer; }
     .player-camera iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 8px; margin-top: 10px; background: #080b0f; }
@@ -344,7 +345,10 @@
       <section id="playerCamera" class="player-camera" aria-labelledby="playerCameraTitle" hidden>
         <div class="player-camera-header">
           <h2 id="playerCameraTitle">กล้องถ่ายทอดสด</h2>
-          <button id="playerCameraToggle" type="button" aria-controls="playerCameraVideo" aria-expanded="false">ดูสด</button>
+          <div class="player-camera-actions">
+            <button id="playerCameraReload" type="button" aria-controls="playerCameraVideo" hidden>โหลดภาพใหม่</button>
+            <button id="playerCameraToggle" type="button" aria-controls="playerCameraVideo" aria-expanded="false">ดูสด</button>
+          </div>
         </div>
         <p id="playerCameraStatus" role="status" hidden></p>
         <div id="playerCameraVideo" hidden></div>
@@ -1089,11 +1093,11 @@
         if (stillOpen && next) setPlayerCameraOpen(true);
       }
       status.dataset.playbackBlocked = String(blocked);
-      status.hidden = liveStatus === 'online' && Boolean(next);
-      status.textContent = liveStatus === 'offline' ? 'OFFLINE · ยังไม่มีภาพสด'
+      status.hidden = Boolean(next);
+      status.textContent = next ? ''
+        : liveStatus === 'offline' ? 'OFFLINE · ยังไม่มีภาพสด'
         : liveStatus === 'unavailable' ? 'ไลฟ์นี้ยังเปิดดูในแอปไม่ได้'
-        : next ? 'ยังตรวจสอบสถานะไลฟ์ไม่ได้'
-        : 'ยังไม่มีลิงก์ YouTube สำหรับเล่นในกรอบนี้';
+        : 'ยังไม่มีภาพสดให้ดู';
     }
 
     function setPlayerCameraOpen(open) {
@@ -1111,6 +1115,7 @@
       }
       if (!open) video.replaceChildren();
       video.hidden = !open;
+      document.getElementById('playerCameraReload').hidden = !open;
       toggle.textContent = open ? 'ย่อ' : 'ดูสด';
       toggle.setAttribute('aria-expanded', String(open));
     }
@@ -1120,6 +1125,22 @@
         void loadPlayerCamera(currentShopId, true);
       }
     }, 60000);
+
+    document.getElementById('playerCameraReload').onclick = async event => {
+      const button = event.currentTarget;
+      const video = document.getElementById('playerCameraVideo');
+      const previousFrame = video.firstElementChild;
+      button.disabled = true;
+      try {
+        await loadPlayerCamera(currentShopId, true);
+        if (playerCameraSource && !video.hidden && video.firstElementChild === previousFrame) {
+          video.replaceChildren();
+          setPlayerCameraOpen(true);
+        }
+      } finally {
+        button.disabled = false;
+      }
+    };
 
     document.getElementById('playerCameraToggle').onclick = async event => {
       const open = event.currentTarget.getAttribute('aria-expanded') !== 'true';
