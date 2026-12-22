@@ -144,6 +144,12 @@
     .nav-item.active { color: var(--red-main); }
     .nav-item i { font-size: 1.2rem; }
     .hidden { display: none !important; }
+    .player-camera { margin: 0 0 16px; padding: 12px; border: 1px solid var(--card-border); border-radius: 12px; background: var(--bg-panel); scroll-margin-top: 12px; }
+    .player-camera[hidden], #playerCameraVideo[hidden] { display: none; }
+    .player-camera-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .player-camera h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+    .player-camera button { flex-shrink: 0; min-height: 44px; padding: 6px 14px; border: 1px solid #536d98; border-radius: 8px; background: #263958; color: white; font: inherit; cursor: pointer; }
+    .player-camera iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 8px; margin-top: 10px; background: #080b0f; }
   </style>
   <script src="pull-to-refresh.js?v=1" defer></script>
 </head>
@@ -334,6 +340,14 @@
           <div class="total-bet-val" id="liveTotalDisplay">฿0</div>
         </div>
       </div>
+
+      <section id="playerCamera" class="player-camera" aria-labelledby="playerCameraTitle" hidden>
+        <div class="player-camera-header">
+          <h2 id="playerCameraTitle">กล้องถ่ายทอดสด</h2>
+          <button id="playerCameraToggle" type="button" aria-controls="playerCameraVideo" aria-expanded="false">ดูสด</button>
+        </div>
+        <div id="playerCameraVideo" hidden></div>
+      </section>
 
       <div class="bet-grid">
         <div class="bet-btn even" id="btnEven" onclick="selectBet('คู่')">
@@ -963,6 +977,7 @@
         document.getElementById('bottomNavMenu').style.display = 'flex';
         if (cashTableQr) setMode('table');
         else fetchDashboard();
+        void loadPlayerCamera(currentShopId, result.live_enabled === true);
       } catch (error) {
         if (useShopLogin && error.message === 'OA_ACCOUNT_NOT_LINKED') {
           if (nativeShopLiff) showNativeSignup(referralMemberId);
@@ -1006,7 +1021,69 @@
       if(type === 'คี่') document.getElementById('btnOdd').classList.add('selected');
     }
 
+    let playerCameraSource;
+    let playerCameraRequest = 0;
+
+    async function loadPlayerCamera(shopId, enabled) {
+      const request = ++playerCameraRequest;
+      const panel = document.getElementById('playerCamera');
+      setPlayerCameraOpen(false);
+      panel.hidden = true;
+      playerCameraSource = null;
+      if (!enabled) return;
+      try {
+        const response = await fetch(supabaseUrl + '/functions/v1/admin-api', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', apikey: supabaseKey },
+          body: JSON.stringify({ action: 'public_shop_camera', shop_id: shopId }),
+          signal: playerTimeoutSignal(6000),
+        });
+        if (!response.ok) return;
+        const { camera } = await response.json();
+        if (request !== playerCameraRequest || shopId !== currentShopId ||
+            !/^UC[A-Za-z0-9_-]{22}$/.test(camera?.channel_id ?? '')) return;
+        const videoId = /^[A-Za-z0-9_-]{11}$/.test(camera.live_video_id ?? '') ? camera.live_video_id : '';
+        const source = new URL('https://www.youtube.com/embed/' + (videoId || 'live_stream'));
+        source.search = new URLSearchParams({ autoplay: '1', mute: '1', playsinline: '1', rel: '0' });
+        if (!videoId) source.searchParams.set('channel', camera.channel_id);
+        playerCameraSource = source.href;
+        document.getElementById('playerCameraTitle').textContent = camera.camera_name || 'กล้องถ่ายทอดสด';
+        panel.hidden = false;
+      } catch { /* Camera availability does not block the player page. */ }
+    }
+
+    function setPlayerCameraOpen(open) {
+      const toggle = document.getElementById('playerCameraToggle');
+      const video = document.getElementById('playerCameraVideo');
+      open = Boolean(open && playerCameraSource);
+      if (open && !video.firstElementChild) {
+        const frame = document.createElement('iframe');
+        frame.title = document.getElementById('playerCameraTitle').textContent;
+        frame.allow = 'autoplay; encrypted-media; picture-in-picture';
+        frame.allowFullscreen = true;
+        frame.referrerPolicy = 'strict-origin-when-cross-origin';
+        frame.src = playerCameraSource;
+        video.append(frame);
+      }
+      if (!open) video.replaceChildren();
+      video.hidden = !open;
+      toggle.textContent = open ? 'ย่อ' : 'ดูสด';
+      toggle.setAttribute('aria-expanded', String(open));
+    }
+
+    document.getElementById('playerCameraToggle').onclick = event => {
+      setPlayerCameraOpen(event.currentTarget.getAttribute('aria-expanded') !== 'true');
+    };
+
     function openLive() {
+      const panel = document.getElementById('playerCamera');
+      if (!panel.hidden && playerCameraSource) {
+        switchTab('bet');
+        setPlayerCameraOpen(true);
+        panel.scrollIntoView({ block: 'nearest' });
+        document.getElementById('playerCameraToggle').focus({ preventScroll: true });
+        return;
+      }
       switchTab('live');
       const link = document.getElementById('liveWatchLink');
       if (link.hidden) return;
@@ -1020,6 +1097,7 @@
     }
 
     function switchTab(tab) {
+      if (tab !== 'bet') setPlayerCameraOpen(false);
       document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
       document.getElementById('bettingView').classList.add('hidden');
       document.getElementById('historyView').classList.add('hidden');
