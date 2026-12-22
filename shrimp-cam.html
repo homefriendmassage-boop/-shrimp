@@ -25,14 +25,14 @@
     <section id="camera-view" hidden aria-labelledby="site-name">
       <header class="mb-3">
         <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
-          <span class="badge rounded-pill live-badge">LIVE</span>
+          <span id="camera-badge" class="badge rounded-pill live-badge">กำลังตรวจสอบ</span>
           <h1 id="site-name" class="h3 mb-0"></h1>
         </div>
         <p id="camera-name" class="text-body-secondary mb-0" aria-live="polite"></p>
       </header>
 
       <div id="camera-tabs" class="d-flex flex-wrap gap-2 mb-3" role="group" aria-label="เลือกกล้อง" hidden></div>
-      <div class="ratio ratio-16x9 camera-player rounded-3 overflow-hidden">
+      <div id="camera-player" class="ratio ratio-16x9 camera-player rounded-3 overflow-hidden" hidden>
         <iframe id="camera-frame" title="ภาพถ่ายทอดสดจากกล้อง"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
           allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
@@ -47,7 +47,7 @@
       <p class="text-body-secondary small mt-3 mb-0">
         หากภาพไม่ขึ้น ให้ตรวจสอบว่าช่องกำลังถ่ายทอดสด หรือลองกดรีเฟรชและเปิดดูในแอป YouTube
       </p>
-      <p id="camera-status" class="visually-hidden" role="status"></p>
+      <p id="camera-status" class="mt-3" role="status"></p>
     </section>
     <section id="site-error" class="alert alert-warning" role="alert" hidden>
       <h1 class="h5">เปิดหน้ากล้องไม่ได้</h1>
@@ -90,6 +90,7 @@
       const camera = data.camera;
       return {
         name: data.shop_name,
+        liveStatus: data.live_status,
         cameras: [{
           name: camera.camera_name, channelId: camera.channel_id, liveVideoId: camera.live_video_id,
           testVideoId: shopId === 'SHOP_005' ? SITES.pondA.cameras[0].testVideoId : null,
@@ -169,7 +170,19 @@
         if (!videoId) embed.searchParams.set('channel', camera.channelId);
         cameraName.textContent = camera.name + (testVideo ? ' · ทดสอบไลฟ์นี้' : '');
         frame.title = 'ภาพถ่ายทอดสด · ' + site.name + ' · ' + camera.name;
-        frame.src = embed.href;
+        const confirmed = site.liveStatus === 'online' && videoId && videoId === camera.liveVideoId;
+        const offline = site.liveStatus === 'offline' || site.liveStatus === 'unconfigured';
+        document.getElementById('camera-badge').textContent = confirmed ? 'LIVE' : offline ? 'OFFLINE' : 'ยังตรวจสอบไม่ได้';
+        const legacy = site.liveStatus === undefined;
+        document.getElementById('camera-player').hidden = !confirmed && !legacy;
+        status.textContent = confirmed ? '' : offline ? 'ยังไม่มีภาพสดจากกล้อง'
+          : site.liveStatus === 'unavailable' ? 'ไลฟ์นี้ยังไม่อนุญาตให้เปิดดูแบบฝัง'
+          : 'ยังยืนยันภาพสดไม่ได้ กรุณาตรวจลิงก์ไลฟ์ใน YouTube Studio';
+        if (confirmed || legacy) {
+          if (frame.src !== embed.href) frame.src = embed.href;
+        } else {
+          frame.removeAttribute('src');
+        }
         youtube.href = videoId ? 'https://www.youtube.com/watch?v=' + encodeURIComponent(videoId)
           : 'https://www.youtube.com/channel/' + encodeURIComponent(camera.channelId) + '/live';
         cameraButtons.forEach((button, number) => {
@@ -177,10 +190,24 @@
         });
       }
 
-      document.getElementById('camera-refresh').addEventListener('click', () => {
-        renderCamera();
-        status.textContent = 'โหลดภาพจาก ' + site.cameras[cameraIndex].name + ' ใหม่แล้ว';
-      });
+      let checking = false;
+      async function refreshCamera(reload = false) {
+        if (checking) return;
+        checking = true;
+        try {
+          if (/^SHOP_[0-9]{3,24}$/.test(shopId ?? '')) site = await readShopCamera(shopId);
+          if (reload) frame.removeAttribute('src');
+        } catch {
+          site = { ...site, liveStatus: 'unknown' };
+        } finally {
+          checking = false;
+          renderCamera();
+        }
+      }
+      document.getElementById('camera-refresh').addEventListener('click', () => void refreshCamera(true));
+      setInterval(() => {
+        if (!document.hidden) void refreshCamera();
+      }, 60000);
       document.getElementById('camera-view').hidden = false;
       renderCamera();
     }

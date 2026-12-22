@@ -551,6 +551,37 @@ async function syncShopRichMenus(db, fetcher, env) {
 
 export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
   const entryAccounts = new Map();
+  const cameraStatuses = new Map();
+  function cameraStatus(camera) {
+    const videoId = camera.live_video_id;
+    if (!videoId) return 'unconfigured';
+    const key = env('YOUTUBE_DATA_API_KEY');
+    if (!key) return 'unknown';
+    const cacheKey = camera.channel_id + '/' + videoId;
+    const now = Date.now();
+    const cached = cameraStatuses.get(cacheKey);
+    if (cached?.expires > now) return cached.result;
+    const url = new URL('https://www.googleapis.com/youtube/v3/videos');
+    url.search = new URLSearchParams({ part: 'snippet,liveStreamingDetails,status', id: videoId });
+    const result = (async () => {
+      try {
+        const response = await fetcher(url.href, {
+          headers: { 'X-Goog-Api-Key': key },
+          signal: AbortSignal.timeout(3500),
+        });
+        if (!response.ok) return 'unknown';
+        const { items } = await response.json();
+        if (!Array.isArray(items)) return 'unknown';
+        const video = items[0];
+        if (!video || video.snippet?.channelId !== camera.channel_id ||
+            video.liveStreamingDetails?.actualEndTime || video.snippet?.liveBroadcastContent !== 'live') return 'offline';
+        return video.status?.embeddable === true ? 'online' : 'unavailable';
+      } catch { return 'unknown'; }
+    })();
+    if (cameraStatuses.size >= 256) cameraStatuses.clear();
+    cameraStatuses.set(cacheKey, { expires: now + 45000, result });
+    return result;
+  }
   function database() {
     const url = env('SUPABASE_URL');
     const key = serverKey(env);
@@ -663,7 +694,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           .eq('shop_id', shopId).maybeSingle();
         if (camera.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
         if (!camera.data) fail('SHOP_CAMERA_NOT_CONFIGURED', 404);
-        return reply({ ok: true, shop_name: shop.data.shop_name || shopId, camera: camera.data });
+        return reply({ ok: true, shop_name: shop.data.shop_name || shopId, camera: camera.data, live_status: await cameraStatus(camera.data) });
       }
       if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'wallet_notice_open', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_history', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
       if (!['platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
