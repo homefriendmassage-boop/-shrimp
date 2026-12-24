@@ -195,6 +195,39 @@ async function notifyWalletPlayer(db, fetcher, env, shopId, request) {
   } catch { console.error('wallet LINE notification unavailable'); }
 }
 
+async function deliverWalletPayout(db, fetcher, shopId, id, payout) {
+  if (payout.notified_at) return true;
+  try {
+    const [shop, target, image] = await Promise.all([
+      db.from('shop_oa_runtime').select('line_oa_token').eq('shop_id', shopId).maybeSingle(),
+      db.rpc('resolve_shop_oa_recipient', { p_shop: shopId, p_member: payout.uid }),
+      db.storage.from('slips-private').createSignedUrl(payout.slip_path, 7 * 86400),
+    ]);
+    if (!shop.data?.line_oa_token || !target.data || !image.data?.signedUrl) return false;
+    const title = 'โอนเงินถอน Wallet แล้ว';
+    const response = await fetcher('https://api.line.me/v2/bot/message/push', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + shop.data.line_oa_token, 'Content-Type': 'application/json',
+        'X-Line-Retry-Key': payout.retry_key },
+      body: JSON.stringify({ to: target.data, messages: [
+        { type: 'flex', altText: title, contents: { type: 'bubble', body: {
+          type: 'box', layout: 'vertical', spacing: 'sm', contents: [
+            { type: 'text', text: title, weight: 'bold', color: '#047857', wrap: true },
+            { type: 'text', text: 'ยอดโอน ฿' + Number(payout.amount).toLocaleString('th-TH', { maximumFractionDigits: 2 }), size: 'xl', weight: 'bold' },
+            { type: 'text', text: 'คำขอ #' + id, size: 'sm', wrap: true },
+          ],
+        } } },
+        { type: 'image', originalContentUrl: image.data.signedUrl, previewImageUrl: image.data.signedUrl },
+      ] }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok && !(response.status === 409 && response.headers.has('x-line-accepted-request-id'))) return false;
+    const saved = await db.from('topup_requests').update({ payout_notified_at: new Date().toISOString() })
+      .eq('shop_id', shopId).eq('id', id).eq('payout_line_retry_key', payout.retry_key);
+    return !saved.error;
+  } catch { return false; }
+}
+
 async function deliverStaffWalletNotices(db, fetcher, env) {
   const jobs = await db.rpc('claim_shop_staff_wallet_notices');
   if (jobs.error) fail('STAFF_NOTICE_UNAVAILABLE', 503);
@@ -716,7 +749,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       let input;
       try { input = JSON.parse(raw); } catch (_) { fail('INVALID_JSON'); }
       if (!input || typeof input !== 'object' || Array.isArray(input)) fail('INVALID_JSON');
-      if (raw.length > 65536 && input.action !== 'platform_rich_menu') fail('REQUEST_TOO_LARGE', 413);
+      if (raw.length > 65536 && !['platform_rich_menu','wallet_approve_withdrawal'].includes(input.action)) fail('REQUEST_TOO_LARGE', 413);
       if (['rich_menu_worker','staff_wallet_notice_worker'].includes(input.action)) {
         const secret = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
         if (!/^[a-f0-9]{64}$/.test(secret)) fail('ADMIN_REQUIRED', 403);
@@ -750,7 +783,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         if (!camera.data) fail('SHOP_CAMERA_NOT_CONFIGURED', 404);
         return reply({ ok: true, shop_name: shop.data.shop_name || shopId, ...await resolveCamera(camera.data) });
       }
-      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'wallet_notice_open', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_history', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open','round_set_bet_pause', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
+      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'wallet_notice_open', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'wallet_payout_outbox', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_history', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open','round_set_bet_pause', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
       if (!['platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
       const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
       const teamInvite = input.action === 'promoter_team_invite';
@@ -1540,8 +1573,8 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         }
         if (input.include_wallet_requests === true) {
           if (profile.data.status !== 'Active') fail('PLAYER_ACCESS_REQUIRED', 403);
-          const [requests, credits, referrals] = await Promise.all([
-            db.from('topup_requests').select('type,amount,status,created_at')
+          const [requests, credits, referrals, waiting] = await Promise.all([
+            db.from('topup_requests').select('type,amount,status,created_at,payout_slip_path,payout_notified_at')
               .eq('shop_id', shopId).eq('uid', claims.sub)
               .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(10),
             db.from('wallet_slip_credits').select('amount,credited_at')
@@ -1552,17 +1585,22 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
                 .eq('shop_id', shopId).eq('referrer_uid', claims.sub)
                 .order('credited_at', { ascending: false }).order('bet_id').limit(10)
               : { data: [] },
+            db.from('topup_requests').select('amount,created_at').eq('shop_id', shopId).eq('uid', claims.sub)
+              .eq('type', 'ถอนเงิน').eq('status', 'Pending').order('created_at', { ascending: false }).limit(1000),
           ]);
-          if (requests.error || credits.error || referrals.error) fail('WALLET_REQUESTS_UNAVAILABLE', 500);
+          if (requests.error || credits.error || referrals.error || waiting.error) fail('WALLET_REQUESTS_UNAVAILABLE', 500);
           const automatic = credits.data.map(entry => ({
             type: 'ฝากเงิน', amount: entry.amount, status: 'Approved', created_at: entry.credited_at,
           }));
           const commission = referrals.data.map(entry => ({
             type: entry.type, amount: entry.amount, status: 'Approved', created_at: entry.credited_at,
           }));
-          const history = [...requests.data, ...automatic, ...commission]
+          const entries = requests.data.map(({ payout_slip_path, payout_notified_at, ...entry }) => ({
+            ...entry, payout_delivery_pending: Boolean(payout_slip_path && !payout_notified_at),
+          }));
+          const history = [...entries, ...automatic, ...commission]
             .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at)).slice(0, 10);
-          return reply({ ok: true, wallet_requests: history, bonus_balance: profile.data.commission_balance });
+          return reply({ ok: true, wallet_requests: history, pending_withdrawals: waiting.data, bonus_balance: profile.data.commission_balance });
         }
         let liveUrl = null;
         if (shop.data.live_enabled === true) {
@@ -1587,7 +1625,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       const shop = await db.from('shops').select('shop_id,status,partner_group_id,partner_group_name').eq('shop_id', shopId).maybeSingle();
       if (shop.error) fail('DATABASE_ERROR', 500);
       if (!shop.data || String(shop.data.status).toLowerCase() !== 'active') fail('SHOP_NOT_AVAILABLE', 403);
-      if (staff.data.role === 'MC' && !['access','query','round_finalize','table_cash_bet','round_open','round_set_bet_pause','round_close_with_coverage'].includes(input.action)) {
+      if (staff.data.role === 'MC' && !['access','query','round_finalize','table_cash_bet','table_correct_bet','round_open','round_set_bet_pause','round_close_with_coverage'].includes(input.action)) {
         fail('ADMIN_REQUIRED', 403);
       }
       if (staff.data.role === 'Operator' && !['access','query','table_qr','table_guest_manage','table_cash_payment','table_cash_history','table_cash_bet','table_correct_bet'].includes(input.action)) {
@@ -1706,6 +1744,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         const { operation, request_id, bet_id, table_no, round_id, reason, side, amount, expected_side, expected_amount } = input;
         if (!['Admin','Superadmin','Cashier','MC'].includes(staff.data.role) &&
             !(staff.data.role === 'Operator' && ['add','move'].includes(operation))) fail('ADMIN_REQUIRED', 403);
+        if (staff.data.role === 'MC' && !['move','remove'].includes(operation)) fail('ADMIN_REQUIRED', 403);
         const validSide = value => ['คู่','คี่'].includes(value);
         const validAmount = value => typeof value === 'string' && /^\d{1,9}(?:\.\d{1,2})?$/.test(value);
         if (!['add','edit','move','remove'].includes(operation) || !shopInviteIdPattern.test(request_id) ||
@@ -2004,9 +2043,49 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         if (!['ENDED', 'RECOVERED'].includes(result.data)) fail(result.data || 'ROUND_FINALIZE_UNAVAILABLE', 409);
         return reply({ ok: true, recovered: result.data === 'RECOVERED' });
       }
+      if (input.action === 'wallet_payout_outbox') {
+        if (!['Admin','Superadmin','Operator'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
+        const rows = await db.from('topup_requests').select('id,shop_id,display_name,member_id,type,amount,method,created_at')
+          .eq('shop_id', shopId).eq('type', 'ถอนเงิน').eq('status', 'Approved')
+          .not('payout_slip_path', 'is', null).is('payout_notified_at', null).order('created_at').limit(1000);
+        if (rows.error) fail('WALLET_REQUEST_UNAVAILABLE', 500);
+        return reply({ ok: true, requests: rows.data });
+      }
       if (['wallet_approve_deposit', 'wallet_approve_withdrawal'].includes(input.action)) {
         const id = String(input.request_id ?? '');
         if (!/^(?:\d{1,20}|[a-f0-9-]{36})$/i.test(id)) fail('WALLET_REQUEST_INVALID');
+        if (input.action === 'wallet_approve_withdrawal') {
+          if (!['Admin','Superadmin','Operator'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
+          const request = await db.from('topup_requests').select('type,status,payout_slip_path')
+            .eq('shop_id', shopId).eq('id', id).maybeSingle();
+          if (request.error) fail('WALLET_REQUEST_UNAVAILABLE', 500);
+          if (!request.data) fail('REQUEST_NOT_PENDING', 409);
+          if (request.data.type === 'ถอนเงิน') {
+            let path = null;
+            const bucket = db.storage.from('slips-private');
+            if (request.data.status === 'Pending') {
+              if (typeof input.slip !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.slip)) {
+                fail('WALLET_PAYOUT_SLIP_REQUIRED', 400);
+              }
+              let bytes;
+              try { bytes = Uint8Array.from(atob(input.slip), char => char.charCodeAt(0)); }
+              catch { fail('WALLET_PAYOUT_SLIP_INVALID', 400); }
+              const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
+              const png = [137,80,78,71,13,10,26,10].every((byte, index) => bytes[index] === byte);
+              if ((!jpeg && !png) || bytes.length > 950000) fail('WALLET_PAYOUT_SLIP_INVALID', 400);
+              path = shopId + '/wallet-payouts/' + id + '/' + crypto.randomUUID() + (jpeg ? '.jpg' : '.png');
+              const upload = await bucket.upload(path, bytes, { contentType: jpeg ? 'image/jpeg' : 'image/png' });
+              if (upload.error) fail('WALLET_PAYOUT_UPLOAD_FAILED', 503);
+            }
+            const payout = await db.rpc('record_wallet_payout', { p_shop: shopId, p_request: id, p_staff: claims.sub, p_slip: path });
+            if (!payout.error && path && payout.data?.slip_path !== path) await bucket.remove([path]).catch(() => {});
+            if (payout.error?.message === 'COVERAGE_FUNDS_RESERVED') fail('COVERAGE_FUNDS_RESERVED', 409);
+            if (payout.error) fail('WALLET_REQUEST_UNAVAILABLE', 500);
+            if (payout.data?.code !== 'APPROVED') fail(payout.data?.code || 'WALLET_REQUEST_UNAVAILABLE', 409);
+            const delivered = await deliverWalletPayout(db, fetcher, shopId, id, payout.data);
+            return reply({ ok: true, delivery_pending: !delivered });
+          }
+        }
         const rpc = input.action === 'wallet_approve_deposit' ? 'approve_wallet_deposit' : 'approve_wallet_withdrawal';
         const approval = await db.rpc(rpc, {
           p_shop: shopId, p_request: id, p_staff: claims.sub,

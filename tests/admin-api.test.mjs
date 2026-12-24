@@ -1058,6 +1058,12 @@ test('MC can pause one online side and Operator corrections are limited to add a
   const toggle = { shop_id: 'SHOP_005', action: 'round_set_bet_pause', round_id: 'R-1',
     expected_side: null, paused_side: 'คู่' };
   const mc = setup({ role: 'MC', rpc: async (name, args) => {
+    if (name === 'correct_cash_table_bet') {
+      assert.equal(args.p_shop, 'SHOP_005');
+      assert.equal(args.p_actor, 'verified-user');
+      assert.equal(args.p_operation, 'move');
+      return { data: 'RECORDED' };
+    }
     assert.equal(name, 'set_round_bet_pause');
     assert.deepEqual(args, { p_shop: 'SHOP_005', p_round: 'R-1', p_side: 'คู่', p_expected: null });
     return { data: 'SAVED' };
@@ -1076,9 +1082,86 @@ test('MC can pause one online side and Operator corrections are limited to add a
   const correction = { shop_id: 'SHOP_005', action: 'table_correct_bet', table_no: '1', round_id: 'R-1',
     bet_id: '36baba56-4c79-454c-bfb0-dfb9a5254534', request_id: '217a106b-3fe0-4007-9e24-36cdf421735c',
     side: 'คี่', amount: '100', expected_side: 'คู่', expected_amount: '100', reason: 'ทดสอบ' };
+  mc.queries.length = 0;
+  assert.equal((await mc.handler(request({ ...correction, operation: 'move' }))).status, 200);
+  mc.queries.length = 0;
+  assert.equal((await mc.handler(request({ ...correction, operation: 'edit' }))).status, 403);
   for (const operation of ['add', 'move', 'edit', 'remove']) {
     operator.queries.length = 0;
     const response = await operator.handler(request({ ...correction, operation }));
     assert.equal(response.status, ['add', 'move'].includes(operation) ? 200 : 403);
   }
+});
+
+test('wallet payout requires a slip and retries LINE delivery with the same key', async () => {
+  const uid = 'U' + 'a'.repeat(32);
+  let recordedPath;
+  let notified = false;
+  let uploads = 0;
+  const pushes = [];
+  const handler = makeHandler({
+    env: name => ({ LINE_CHANNEL_ID_ADMIN: 'channel', SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only' })[name],
+    fetcher: async (url, options) => {
+      if (!String(url).endsWith('/message/push')) {
+        return Response.json({ sub: uid, aud: 'channel', exp: Date.now() / 1000 + 60 });
+      }
+      pushes.push({ key: options.headers['X-Line-Retry-Key'], ...JSON.parse(options.body) });
+      return new Response(null, { status: pushes.length === 1 ? 503 : 200 });
+    },
+    createDb: () => ({
+      from(table) {
+        const filters = {};
+        let write;
+        const chain = {
+          select: () => chain,
+          eq(key, value) { filters[key] = value; return chain; },
+          update(data) { write = data; return chain; },
+          async maybeSingle() {
+            assert.equal(filters.shop_id, 'SHOP_005');
+            if (table === 'users') return { data: { role: 'Admin', status: 'Active' } };
+            if (table === 'shops') return { data: { status: 'active' } };
+            if (table === 'shop_oa_runtime') return { data: { line_oa_token: 'token' } };
+            assert.equal(table, 'topup_requests');
+            return { data: { type: 'ถอนเงิน', status: recordedPath ? 'Approved' : 'Pending', payout_slip_path: recordedPath } };
+          },
+          then(resolve) {
+            assert.equal(table, 'topup_requests');
+            assert.equal(filters.shop_id, 'SHOP_005');
+            notified = Boolean(write.payout_notified_at);
+            return Promise.resolve({ error: null }).then(resolve);
+          },
+        };
+        return chain;
+      },
+      storage: { from(bucket) {
+        assert.equal(bucket, 'slips-private');
+        return {
+          async upload(path) { uploads++; assert.match(path, /^SHOP_005\/wallet-payouts\/17\//); return {}; },
+          async createSignedUrl(path) { assert.equal(path, recordedPath); return { data: { signedUrl: 'https://example.org/slip.jpg' } }; },
+        };
+      } },
+      async rpc(name, args) {
+        if (name === 'resolve_shop_staff_line') return { data: uid };
+        if (name === 'resolve_shop_oa_recipient') return { data: uid };
+        assert.equal(name, 'record_wallet_payout');
+        recordedPath ||= args.p_slip;
+        return { data: { code: 'APPROVED', uid, amount: 500, slip_path: recordedPath, retry_key: 'stable',
+          notified_at: notified ? new Date().toISOString() : null } };
+      },
+    }),
+  });
+  const action = { action: 'wallet_approve_withdrawal', shop_id: 'SHOP_005', request_id: '17' };
+  const missing = await handler(request(action));
+  assert.equal(missing.status, 400);
+  assert.equal((await missing.json()).code, 'WALLET_PAYOUT_SLIP_REQUIRED');
+  const first = await handler(request({ ...action, slip: '/9j/AA==' }));
+  assert.deepEqual(await first.json(), { ok: true, delivery_pending: true });
+  const retry = await handler(request(action));
+  assert.deepEqual(await retry.json(), { ok: true, delivery_pending: false });
+  assert.equal(uploads, 1);
+  assert.ok(notified);
+  assert.equal(pushes[0].key, pushes[1].key);
+  assert.deepEqual(pushes[1].messages.map(message => message.type), ['flex', 'image']);
+  assert.match(pushes[1].messages[0].contents.body.contents[1].text, /500/);
 });

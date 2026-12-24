@@ -218,6 +218,7 @@
         <h4 style="margin: 0 0 8px;">สถานะรายการ Wallet ล่าสุด</h4>
         <button type="button" onclick="loadWalletRequests()" id="refreshWalletRequests">อัปเดตสถานะ</button>
         <p id="walletRequestsStatus" role="status" style="color: var(--text-muted);"></p>
+        <p id="walletPendingWithdrawal" role="status" hidden></p>
         <ul id="walletRequests" style="padding-left: 20px; margin-bottom: 0;"></ul>
       </section>
     </div>
@@ -1649,24 +1650,36 @@
       loadWalletRequests();
     }
     
+    setInterval(() => {
+      if (!document.hidden && !document.getElementById('topupModal').classList.contains('hidden')) void loadWalletRequests();
+    }, 15000);
+
     async function loadWalletRequests() {
       const button = document.getElementById('refreshWalletRequests');
       if (button.disabled) return;
       const list = document.getElementById('walletRequests');
       const status = document.getElementById('walletRequestsStatus');
       button.disabled = true;
-      list.replaceChildren();
       status.textContent = 'กำลังโหลดรายการ…';
       try {
         const result = await readPlayerProfile('player_profile', { include_wallet_requests: true });
         displayBonusWallet(result.bonus_balance);
         if (!Array.isArray(result.wallet_requests)) throw new Error('WALLET_REQUESTS_UNAVAILABLE');
+        list.replaceChildren();
+        const waiting = document.getElementById('walletPendingWithdrawal');
+        const pending = result.pending_withdrawals ?? result.wallet_requests.filter(row => row.type === 'ถอนเงิน' && row.status === 'Pending');
+        const baht = value => Number(value).toLocaleString('th-TH', { style: 'currency', currency: 'THB' });
+        waiting.hidden = pending.length === 0;
+        waiting.textContent = pending.length ? 'ยอดถอน Wallet รอคืน ' + baht(pending.reduce((sum, row) => sum + Number(row.amount), 0)) : '';
         const labels = new Map([['Pending', 'รอตรวจ'], ['Approved', 'อนุมัติแล้ว'], ['Rejected', 'ปฏิเสธ']]);
         for (const request of result.wallet_requests) {
           const row = document.createElement('li');
           const amount = Number(request.amount).toLocaleString('th-TH', { style: 'currency', currency: 'THB' });
           const date = new Date(request.created_at).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok' });
-          row.textContent = request.type + ' ' + amount + ' · ' + (labels.get(request.status) ?? 'ไม่ทราบสถานะ') + ' · ' + date;
+          const cashStatus = request.status === 'Pending' ? 'รอคืน · กำลังดำเนินการ'
+            : request.status === 'Approved' ? (request.payout_delivery_pending ? 'โอนแล้ว · กำลังส่งสลิป' : 'โอนคืนแล้ว') : null;
+          row.textContent = request.type + ' ' + amount + ' · ' +
+            ((request.type === 'ถอนเงิน' && cashStatus) || labels.get(request.status) || 'ไม่ทราบสถานะ') + ' · ' + date;
           list.appendChild(row);
         }
         status.textContent = result.wallet_requests.length ? '' : 'ยังไม่มีรายการ Wallet';
@@ -1835,7 +1848,7 @@
            await shopPaymentRequest(currentShopId, 'withdraw_start', {
              amount, wallet_kind, bank_code, bank_number, delivery_key: withdrawalRetry.id, shop_login: useShopLogin,
            });
-           alert('ส่งข้อความแล้ว กรุณากดยืนยันในแชต LINE ของร้านเพื่อเข้าคิวถอนเงิน');
+           alert('ยอดที่ขอถอน ฿' + Number(amount).toLocaleString('th-TH') + ' · กรุณากดยืนยันในแชต LINE ของร้านเพื่อเข้าคิวถอนเงิน');
            closeTopupModal();
            return;
          }

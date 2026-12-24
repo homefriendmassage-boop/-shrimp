@@ -7,7 +7,7 @@
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=qr-quiet-zone"></script>
   <script src="table-payments-ui.js?v=report-day"></script>
-  <script src="admin-api-client.js?v=round-side-pause"></script>
+  <script src="admin-api-client.js?v=wallet-payout-proof"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -1003,6 +1003,9 @@
       <p id="walletDecisionAmount"></p>
       <p id="walletDecisionNote"></p>
       <a id="walletDecisionSlip" class="btn btn-outline" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>ดูรูปสลิป</a>
+      <label id="walletPayoutSlipLabel" hidden>สลิปหลังโอนเงิน (JPG หรือ PNG ไม่เกิน 950 KB)
+        <input type="file" id="walletPayoutSlip" class="form-control" accept="image/jpeg,image/png">
+      </label>
       <div class="wallet-confirm-actions">
         <button type="button" value="cancel" autofocus>ยกเลิก</button>
         <button type="submit" value="approve">ยืนยันเติมเงิน</button>
@@ -1806,7 +1809,12 @@
        const loadId = ++pendingQueueLoad;
        const shop = currentShopId;
        try {
-         const { data: reqs } = await _supabase.from('topup_requests').select('*').eq('shop_id', shop).eq('status', 'Pending').order('created_at', { ascending: true });
+         const [{ data: pending }, outbox] = await Promise.all([
+           _supabase.from('topup_requests').select('*').eq('shop_id', shop).eq('status', 'Pending').order('created_at', { ascending: true }),
+           _supabase.walletPayoutOutbox().catch(() => ({ requests: null })),
+         ]);
+         const payoutReady = Array.isArray(outbox.requests);
+         const reqs = [...(pending ?? []), ...(outbox.requests ?? []).map(row => ({ ...row, payoutRetry: true }))];
          if (shop !== currentShopId || loadId < pendingQueueApplied) return;
          pendingQueueApplied = loadId;
          if (walletDecision?.shop === shop && !walletDecision.submitting &&
@@ -1854,7 +1862,13 @@
              const reject = card.querySelector('[data-reject-wallet]');
              manage.textContent = r.fee_option === 'slip_review' ? 'ตรวจสลิป' : r.type === 'ฝากเงิน' ? 'เติมเงิน' : r.type;
              const submitting = walletDecision?.submitting && walletDecision.id === r.id;
-             manage.disabled = reject.disabled = Boolean(submitting);
+             manage.disabled = Boolean(submitting) || (r.type === 'ถอนเงิน' && !payoutReady);
+             reject.disabled = Boolean(submitting);
+             if (r.type === 'ถอนเงิน' && !payoutReady) manage.textContent = 'ระบบส่งสลิปยังไม่พร้อม';
+             if (r.payoutRetry) {
+               manage.textContent = 'ส่ง FLEX และสลิปอีกครั้ง';
+               reject.remove();
+             }
              manage.addEventListener('click', () => approveQueuedWalletRequest(r, card.dataset.bankDisplay));
              reject.addEventListener('click', () => rejectPendingRequest(r.id, r.uid, r.type, r.amount));
              listDiv.appendChild(card);
@@ -1868,6 +1882,12 @@
       if (walletDecision || dialog.open || request.shop_id !== currentShopId) return;
 
       const deposit = request.type === 'ฝากเงิน';
+      const cashPayout = request.type === 'ถอนเงิน';
+      const needsPayoutSlip = cashPayout && !request.payoutRetry;
+      const payoutSlip = document.getElementById('walletPayoutSlip');
+      payoutSlip.value = '';
+      payoutSlip.required = needsPayoutSlip;
+      document.getElementById('walletPayoutSlipLabel').hidden = !needsPayoutSlip;
       const needsReview = deposit && request.fee_option === 'slip_review';
       const action = deposit ? 'เติมเงิน' : request.type;
       const bonusFee = Math.round(Number(request.amount) * 10) / 100;
@@ -1882,13 +1902,15 @@
         minimumFractionDigits: 2, maximumFractionDigits: 2,
       });
       const noteElement = document.getElementById('walletDecisionNote');
-      noteElement.textContent = needsReview ? 'กำลังโหลดข้อมูลสลิป…' : note;
+      noteElement.textContent = needsReview ? 'กำลังโหลดข้อมูลสลิป…'
+        : request.payoutRetry ? 'ระบบบันทึกการโอนแล้ว กดส่งข้อความและสลิปอีกครั้งได้เลย'
+        : needsPayoutSlip ? [note, 'โอนเงินแล้วจึงแนบสลิปและกดส่งให้ลูกค้า'].filter(Boolean).join(' · ') : note;
       noteElement.hidden = !needsReview && !note;
       const slipLink = document.getElementById('walletDecisionSlip');
       slipLink.hidden = true;
       slipLink.removeAttribute('href');
       const approve = dialog.querySelector('[value="approve"]');
-      approve.textContent = 'ยืนยัน' + action;
+      approve.textContent = cashPayout ? 'ส่ง FLEX และสลิป' : 'ยืนยัน' + action;
       approve.disabled = needsReview;
       showWalletQueueStatus('');
       const events = new AbortController();
@@ -1916,6 +1938,11 @@
           decision.close(false);
           return;
         }
+        const file = payoutSlip.files[0];
+        if (needsPayoutSlip && (!file || file.size > 950000 || !['image/jpeg','image/png'].includes(file.type))) {
+          alert('กรุณาแนบสลิป JPG หรือ PNG ขนาดไม่เกิน 950 KB');
+          return;
+        }
         decision.submitting = true;
         decision.close(true);
         showWalletQueueStatus('กำลังยืนยันรายการ…');
@@ -1923,11 +1950,26 @@
         const card = () => Array.from(list.children).find(row => row.dataset.walletRequestId === String(request.id));
         card()?.querySelectorAll('button').forEach(button => button.disabled = true);
         try {
+          let result;
           if (deposit) await _supabase.approveWalletDeposit(request.id);
-          else await _supabase.approveWalletWithdrawal(request.id);
+          else {
+            let slip;
+            if (needsPayoutSlip) {
+              const bytes = new Uint8Array(await file.arrayBuffer());
+              const chunks = [];
+              for (let start = 0; start < bytes.length; start += 8192) {
+                chunks.push(String.fromCharCode(...bytes.subarray(start, start + 8192)));
+              }
+              slip = btoa(chunks.join(''));
+            }
+            if (decision.shop !== currentShopId) return;
+            result = await _supabase.approveWalletWithdrawal(request.id, slip);
+          }
           pendingQueueApplied = pendingQueueLoad + 1;
           card()?.remove();
-          showWalletQueueStatus(action + 'สำเร็จ');
+          showWalletQueueStatus(result?.delivery_pending
+            ? 'บันทึกการโอนแล้ว แต่ยังส่ง LINE ไม่สำเร็จ กรุณากดส่งอีกครั้งจากคิว'
+            : cashPayout ? 'บันทึกการโอนและส่ง FLEX พร้อมสลิปแล้ว' : action + 'สำเร็จ');
         } catch (error) {
           if (error.message === 'REQUEST_NOT_PENDING') {
             pendingQueueApplied = pendingQueueLoad + 1;
@@ -1935,7 +1977,13 @@
             showWalletQueueStatus('รายการนี้ออกจากคิวแล้ว');
           } else {
             showWalletQueueStatus('ยืนยันผลรายการไม่ได้ กำลังตรวจคิวล่าสุด');
-            showAdminApiError(error.message);
+            const payoutError = {
+              WALLET_PAYOUT_SLIP_REQUIRED: 'กรุณาแนบสลิปหลังโอน',
+              WALLET_PAYOUT_SLIP_INVALID: 'ไฟล์สลิปต้องเป็น JPG หรือ PNG ขนาดไม่เกิน 950 KB',
+              WALLET_PAYOUT_UPLOAD_FAILED: 'อัปโหลดสลิปไม่ได้ กรุณาเก็บสลิปไว้แล้วลองอีกครั้ง',
+            }[error.message];
+            if (payoutError) showWalletQueueStatus(payoutError);
+            else showAdminApiError(error.message);
           }
         } finally {
           await loadPendingRequests();
@@ -3616,8 +3664,7 @@
         correctionRetry = { key, id: crypto.randomUUID(), betId: bet?.bet_id || crypto.randomUUID() };
       }
       const request = { ...payload, bet_id: correctionRetry.betId, request_id: correctionRetry.id };
-      if (currentUserRole === 'MC') await _supabase.correctMcTableCashBet(request);
-      else await _supabase.correctTableCashBet(request);
+      await _supabase.correctTableCashBet(request);
       correctionRetry = null;
       document.getElementById('staffCashBetForm').classList.add('hidden');
       await Promise.all([loadTableList(), fetchAdminDashboard()]);
