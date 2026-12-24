@@ -7,7 +7,7 @@
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=qr-quiet-zone"></script>
   <script src="table-payments-ui.js?v=report-day"></script>
-  <script src="admin-api-client.js?v=staff-table-management"></script>
+  <script src="admin-api-client.js?v=round-side-pause"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -442,6 +442,10 @@
         <div class="btn-group">
           <button class="btn btn-green" id="btnOpenRound" onclick="controlRound('createRound')"><i class="fa-solid fa-play"></i> 1. เปิดรอบใหม่</button>
           <button class="btn btn-yellow" id="btnCloseBetting" onclick="prepareCloseBetting()"><i class="fa-solid fa-pause"></i> 2. ปิดรับแทง</button>
+        </div>
+        <div class="btn-group hidden" id="roundSidePauseControls" aria-label="พักรับแทงออนไลน์รายฝั่ง">
+          <button type="button" class="btn btn-yellow" data-side="คู่" onclick="setRoundSidePause(this.dataset.side)" disabled>พักรับคู่</button>
+          <button type="button" class="btn btn-yellow" data-side="คี่" onclick="setRoundSidePause(this.dataset.side)" disabled>พักรับคี่</button>
         </div>
         <p id="roundNoticeStatus" role="status" style="color:var(--text-muted);margin:8px 0"></p>
         
@@ -2756,6 +2760,7 @@
         let dist = targetEndTimeMs - new Date().getTime();
         
         if (dist <= 0) {
+            renderRoundSidePause(null);
             el.innerText = 'หมดเวลา · ปิดรับยอดลูกค้า';
             el.style.color = "var(--red-main)"; 
             isRoundOpen = false;
@@ -2773,6 +2778,42 @@
       }, 1000);
     }
 
+    let roundSidePause = null;
+    let savingRoundSidePause = false;
+    function renderRoundSidePause(round) {
+      roundSidePause = round;
+      const controls = document.getElementById('roundSidePauseControls');
+      const visible = round && Object.hasOwn(round, 'paused_bet_side') && round.status === 'Open' && Number(round.end_time_ms) > Date.now() &&
+        ['MC','Admin','Superadmin'].includes(currentUserRole);
+      controls.classList.toggle('hidden', !visible);
+      for (const button of controls.querySelectorAll('button')) {
+        const paused = round?.paused_bet_side === button.dataset.side;
+        button.textContent = (paused ? 'เปิดรับ' : 'พักรับ') + button.dataset.side + 'ออนไลน์';
+        button.disabled = !visible || savingRoundSidePause;
+        button.setAttribute('aria-pressed', String(paused));
+      }
+    }
+
+    async function setRoundSidePause(side) {
+      const round = roundSidePause;
+      if (!round || savingRoundSidePause) return;
+      const expected = round.paused_bet_side ?? null;
+      savingRoundSidePause = true;
+      renderRoundSidePause(round);
+      try {
+        await _supabase.setRoundBetPause({
+          round_id: round.round_id, paused_side: expected === side ? null : side, expected_side: expected,
+        });
+      } catch (error) {
+        alert(({ ROUND_CLOSED: 'รอบนี้หมดเวลารับแทงแล้ว', BET_PAUSE_CHANGED: 'สถานะรายฝั่งเปลี่ยนแล้ว กรุณาตรวจอีกครั้ง' })[error.message]
+          || 'บันทึกสถานะรับแทงรายฝั่งไม่ได้');
+      } finally {
+        await fetchAdminDashboard();
+        savingRoundSidePause = false;
+        renderRoundSidePause(roundSidePause);
+      }
+    }
+
     let dashboardRequest = 0;
     let mcReadyRoundId = null;
     let dashboardReads = 0;
@@ -2788,6 +2829,7 @@
           .order('created_at', { ascending: false }).order('round_id', { ascending: false }).limit(1);
 
         if (request !== dashboardRequest) return;
+        renderRoundSidePause(rounds?.[0] ?? null);
         if(rounds && rounds.length > 0) {
           let r = rounds[0];
           if (currentUserRole === 'MC') {
@@ -2843,7 +2885,7 @@
             await loadTableList(false);
             if (request !== dashboardRequest) return;
           }
-          tableRound = { id: r.round_id, status: r.status, betsComplete: Array.isArray(bets) && bets.length < 1000,
+          tableRound = { id: r.round_id, sidePauseAvailable: Object.hasOwn(r, 'paused_bet_side'), status: r.status, betsComplete: Array.isArray(bets) && bets.length < 1000,
             locked: r.settlement_weight != null || (bets || []).some(b => ['Win','Lose'].includes(b.status)), bets: (bets || []).filter(b => b.play_mode === 'table') };
           renderTableGrid();
           if (currentUserRole === 'MC') return;
@@ -3473,6 +3515,7 @@
     let staffCashBetRetry = null;
     let correctionRetry = null;
     const canCorrectCashBets = () => ['Admin','Superadmin','Cashier'].includes(currentUserRole);
+    const canOperatorCorrectTable = () => currentUserRole === 'Operator' && tableRound?.sidePauseAvailable;
     const canCorrectTableRound = () => canCorrectCashBets() && tableRound && !tableRound.locked &&
       !isRoundOpen && ['Open','Closed'].includes(tableRound.status);
     const tableBetErrors = {
@@ -4245,14 +4288,14 @@
             + (net < 0 ? '−' : net > 0 ? '+' : '') + tableMoney(Math.abs(net));
           row.append(outcome);
         }
-        if ((canCorrectCashBets() || currentUserRole === 'MC') && !tableRound.locked && ['Open','Closed'].includes(tableRound.status)
+        if ((canCorrectCashBets() || currentUserRole === 'MC' || canOperatorCorrectTable()) && !tableRound.locked && ['Open','Closed'].includes(tableRound.status)
             && bet.cash_table && bet.status === 'Active') {
           const details = { table_no: desk.table_no, round_id: tableRound.id };
           const opposite = bet.bet_type === 'คู่' ? 'คี่' : 'คู่';
           row.append(button('ย้ายไปฝั่ง' + opposite, () =>
             submitTableCorrection('move', { ...details, side: opposite, amount: String(bet.amount) }, bet)));
           if (canCorrectTableRound()) row.append(button('แก้ยอด', () => openTableBetForm(desk, 'edit', bet)));
-          row.append(button('ลบยอด', () => submitTableCorrection('remove', details, bet)));
+          if (!canOperatorCorrectTable()) row.append(button('ลบยอด', () => submitTableCorrection('remove', details, bet)));
         }
         bills.append(row);
       }
@@ -4278,7 +4321,9 @@
 
           if (isRoundOpen && !priorDebt) actions.append(button('ลงยอดให้โต๊ะ', () => openTableBetForm(desk, 'normal'), 'btn-blue'));
         }
-        if (desk.cash_limit != null && !priorDebt && canCorrectTableRound()) {
+        const canAddAfterClose = canCorrectTableRound() || (canOperatorCorrectTable() && !tableRound.locked &&
+          !isRoundOpen && ['Open','Closed'].includes(tableRound.status));
+        if (desk.cash_limit != null && !priorDebt && canAddAfterClose) {
           actions.append(button('เพิ่มยอดหลังปิดรับ', () => openTableBetForm(desk, 'add'), 'btn-blue'));
         }
       }

@@ -1053,3 +1053,32 @@ test('opening a wallet notice posts the verified admin name with a stable retry 
   assert.equal(pushes[0].messages[0].text, 'แอดมินเอ เปิดตรวจคำขอ #17 · ถอนเงิน');
   assert.equal(pushes[0].key, pushes[1].key);
 });
+
+test('MC can pause one online side and Operator corrections are limited to add and move', async () => {
+  const toggle = { shop_id: 'SHOP_005', action: 'round_set_bet_pause', round_id: 'R-1',
+    expected_side: null, paused_side: 'คู่' };
+  const mc = setup({ role: 'MC', rpc: async (name, args) => {
+    assert.equal(name, 'set_round_bet_pause');
+    assert.deepEqual(args, { p_shop: 'SHOP_005', p_round: 'R-1', p_side: 'คู่', p_expected: null });
+    return { data: 'SAVED' };
+  } });
+  assert.equal((await mc.handler(request(toggle))).status, 200);
+  mc.queries.length = 0;
+  assert.equal((await mc.handler(request({ ...toggle, paused_side: 'both' }))).status, 400);
+
+  const operator = setup({ role: 'Operator', rpc: async (name, args) => {
+    assert.equal(name, 'correct_cash_table_bet');
+    assert.equal(args.p_shop, 'SHOP_005');
+    assert.ok(['add', 'move'].includes(args.p_operation));
+    return { data: 'RECORDED' };
+  } });
+  assert.equal((await operator.handler(request(toggle))).status, 403);
+  const correction = { shop_id: 'SHOP_005', action: 'table_correct_bet', table_no: '1', round_id: 'R-1',
+    bet_id: '36baba56-4c79-454c-bfb0-dfb9a5254534', request_id: '217a106b-3fe0-4007-9e24-36cdf421735c',
+    side: 'คี่', amount: '100', expected_side: 'คู่', expected_amount: '100', reason: 'ทดสอบ' };
+  for (const operation of ['add', 'move', 'edit', 'remove']) {
+    operator.queries.length = 0;
+    const response = await operator.handler(request({ ...correction, operation }));
+    assert.equal(response.status, ['add', 'move'].includes(operation) ? 200 : 403);
+  }
+});

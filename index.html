@@ -464,6 +464,7 @@
     
     let targetEndTimeMs = null; 
     let timerInterval = null;
+    let pausedBetSide = null;
     let isRoundOpen = false; 
 
     function playerTimeoutSignal(ms) {
@@ -1014,7 +1015,7 @@
     }
 
     function selectBet(type) {
-      if(!isRoundOpen) return; 
+      if (!isRoundOpen || type === pausedBetSide) return;
       if (currentUserRole === 'Promoter') {
           alert("สิทธิ์ผู้แนะนำ (Promoter) ไม่สามารถร่วมเดิมพันได้ครับ");
           return;
@@ -1237,6 +1238,12 @@
       const btnOdd = document.getElementById('btnOdd');
       const btnSubmit = document.getElementById('btnSubmitBet');
       
+      for (const [side, button] of [['คู่', btnEven], ['คี่', btnOdd]]) {
+        const paused = !isLocked && currentUserRole !== 'Promoter' && pausedBetSide === side;
+        button.querySelector('.eng-text').textContent = paused ? 'พักรับชั่วคราว' : side === 'คู่' ? 'EVEN' : 'ODD';
+        button.setAttribute('aria-disabled', String(isLocked || paused || currentUserRole === 'Promoter'));
+      }
+
       if (currentUserRole === 'Promoter') {
           btnEven.classList.add('disabled'); btnOdd.classList.add('disabled'); 
           btnSubmit.classList.add('disabled'); btnSubmit.innerText = "ผู้แนะนำไม่สามารถแทงได้";
@@ -1247,7 +1254,15 @@
       if (isLocked) {
         btnEven.classList.add('disabled'); btnOdd.classList.add('disabled'); btnSubmit.classList.add('disabled'); btnSubmit.innerText = "ปิดรับแทงชั่วคราว"; selectedBetType = ""; btnEven.classList.remove('selected'); btnOdd.classList.remove('selected');
       } else {
-        btnEven.classList.remove('disabled'); btnOdd.classList.remove('disabled'); btnSubmit.classList.remove('disabled'); btnSubmit.innerText = "ยืนยันการแทง";
+        btnEven.classList.toggle('disabled', pausedBetSide === 'คู่');
+        btnOdd.classList.toggle('disabled', pausedBetSide === 'คี่');
+        btnSubmit.classList.remove('disabled');
+        btnSubmit.innerText = "ยืนยันการแทง";
+        if (pausedBetSide && selectedBetType === pausedBetSide) {
+          selectedBetType = '';
+          btnEven.classList.remove('selected');
+          btnOdd.classList.remove('selected');
+        }
       }
     }
 
@@ -1293,13 +1308,15 @@
       const totals = snapshot.totals;
       const end = Number(round?.end_time_ms) || 0;
       targetEndTimeMs = round?.status === 'Open' ? end : 0;
+      const previousPause = pausedBetSide;
       const wasOpen = isRoundOpen;
+      pausedBetSide = round?.paused_bet_side ?? null;
       isRoundOpen = round?.status === 'Open' && end > Date.now() && (!tableMode || snapshot.table_open === true);
       if (displayedRoundId !== (round?.round_id ?? null)) {
         lockBettingUI(true);
         displayedRoundId = round?.round_id ?? null;
         if (isRoundOpen) lockBettingUI(false);
-      } else if (wasOpen !== isRoundOpen) {
+      } else if (wasOpen !== isRoundOpen || previousPause !== pausedBetSide) {
         lockBettingUI(!isRoundOpen);
       }
       document.getElementById('roundIdDisplay').textContent = round ? 'รอบ ' + formatRoundName(round.round_id) : '-';
@@ -1379,6 +1396,7 @@
 
     function playerBetError(error) {
       const messages = {
+        BET_SIDE_PAUSED: 'ฝั่งนี้พักรับแทงชั่วคราว กรุณาเลือกอีกฝั่ง',
         ROUND_CLOSED: 'รอบนี้ปิดรับแล้วหรือเปลี่ยนรอบ กรุณาตรวจรอบปัจจุบัน',
         ...playerTableMessages,
         TABLE_QR_EXPIRED: 'QR โต๊ะหมดอายุเวลา 06:00 น. กรุณาขอ QR ใหม่จากร้าน',
@@ -1409,6 +1427,7 @@
       const field = document.getElementById('txtAmount');
       const amount = field.value.trim();
       if (!selectedBetType) { alert('กรุณาเลือก คู่ หรือ คี่'); return; }
+      if (selectedBetType === pausedBetSide) { alert('ฝั่งนี้พักรับแทงชั่วคราว'); return; }
       if (!/^\d{1,9}$/.test(amount) || Number(amount) < 1) {
         alert('กรอกยอดแทงเป็นจำนวนเต็มบาท');
         return;
