@@ -455,6 +455,7 @@
           <button type="button" class="btn btn-blue" data-side="คู่" onclick="setRoundSidePause(this.dataset.side)" disabled>พักรับคู่</button>
           <button type="button" class="btn btn-red" data-side="คี่" onclick="setRoundSidePause(this.dataset.side)" disabled>พักรับคี่</button>
         </div>
+        <p id="roundSidePauseStatus" role="status" class="hidden" style="color:var(--text-muted);margin:8px 0"></p>
         <p id="roundNoticeStatus" role="status" style="color:var(--text-muted);margin:8px 0"></p>
         
         <div id="resolverStatusMsg" style="display: none; background: rgba(139, 92, 246, 0.2); border: 1px solid #8b5cf6; padding: 10px; border-radius: 8px; text-align: center; color: #8b5cf6; font-size: 0.9rem; margin-bottom: 15px;">
@@ -2869,14 +2870,19 @@
     function renderRoundSidePause(round) {
       roundSidePause = round;
       const controls = document.getElementById('roundSidePauseControls');
-      const visible = round && Object.hasOwn(round, 'paused_bet_side') && round.status === 'Open' && Number(round.end_time_ms) > Date.now() &&
-        ['MC','Admin','Superadmin'].includes(currentUserRole);
-      controls.classList.toggle('hidden', !visible);
+      const permitted = ['MC','Admin','Superadmin'].includes(currentUserRole);
+      const open = round?.status === 'Open' && Number(round.end_time_ms) > Date.now();
+      const ready = open && Object.hasOwn(round, 'paused_bet_side');
+      controls.classList.toggle('hidden', !permitted);
+      const status = document.getElementById('roundSidePauseStatus');
+      status.classList.toggle('hidden', !permitted || ready);
+      status.textContent = open ? 'ระบบควบคุมยอดรายฝั่งยังไม่พร้อม กรุณาตรวจเวอร์ชัน admin-api'
+        : 'เปิดรอบก่อนจึงจะพักหรือเปิดรับยอดรายฝั่งได้';
       for (const button of controls.querySelectorAll('button')) {
-        const paused = round?.paused_bet_side === button.dataset.side;
+        const paused = ready && round.paused_bet_side === button.dataset.side;
         const side = button.dataset.side;
         button.textContent = paused ? side + 'พักอยู่ · เปิดรับ' : 'พักรับ' + side + 'ออนไลน์';
-        button.disabled = !visible || savingRoundSidePause;
+        button.disabled = !permitted || !ready || savingRoundSidePause;
         button.setAttribute('aria-pressed', String(paused));
       }
     }
