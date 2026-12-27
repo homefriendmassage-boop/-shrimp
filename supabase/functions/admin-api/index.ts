@@ -27,7 +27,11 @@ const identity = { users: ['uid', 'member_id'], tables: ['table_no'], rounds: ['
 const fail = (code, status = 400) => { throw Object.assign(new Error(code), { status }); };
 const includes = (words, key) => words.split(' ').includes(key);
 const primitive = value => typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) || typeof value === 'boolean';
-const wholeBahtBet = value => Number(value) >= 1 && Number.isInteger(Number(value));
+function requireHundredBahtBet(value) {
+  const amount = Number(value);
+  if (amount < 100) fail('BET_MINIMUM', 400);
+  if (amount % 100 !== 0) fail('BET_WHOLE_HUNDREDS', 400);
+}
 
 
 function lineProfilePicture(value) {
@@ -1514,7 +1518,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           if (typeof input.round_id !== 'string' || !input.round_id || input.round_id.length > 100 ||
             typeof input.amount !== 'string' || !/^\d{1,9}(?:\.\d{1,2})?$/.test(input.amount) ||
             !['คู่', 'คี่'].includes(input.bet_type)) fail('BET_INVALID');
-          if (!wholeBahtBet(input.amount)) fail('BET_INVALID');
+          requireHundredBahtBet(input.amount);
           const params = {
             p_shop: shopId, p_uid: claims.sub, p_round: input.round_id, p_id: id, p_type: input.bet_type, p_amount: input.amount,
           };
@@ -1753,7 +1757,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             typeof reason !== 'string' || !reason.trim() || reason.trim().length > 300 ||
             (operation !== 'remove' && (!validSide(side) || !validAmount(amount))) ||
             (operation !== 'add' && (!validSide(expected_side) || !validAmount(expected_amount)))) fail('BET_INVALID');
-        if (['add','edit'].includes(operation) && !wholeBahtBet(amount)) fail('BET_INVALID');
+        if (['add','edit'].includes(operation)) requireHundredBahtBet(amount);
         const result = await db.rpc('correct_cash_table_bet', {
           p_shop: shopId, p_actor: claims.sub, p_round: round_id, p_table: table_no, p_request: request_id,
           p_bet: bet_id, p_operation: operation, p_reason: reason.trim(),
@@ -1761,7 +1765,9 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           p_expected_side: operation === 'add' ? null : expected_side,
           p_expected_amount: operation === 'add' ? null : expected_amount,
         });
-        if (result.error?.message === 'GUEST_BILL_REQUIRED') fail('GUEST_BILL_REQUIRED', 409);
+        if (['GUEST_BILL_REQUIRED','BET_MINIMUM','BET_WHOLE_HUNDREDS'].includes(result.error?.message)) {
+          fail(result.error.message, 409);
+        }
         if (result.error) fail('BET_UNAVAILABLE', 500);
         if (result.data !== 'RECORDED') fail(result.data || 'BET_UNAVAILABLE', result.data === 'ADMIN_REQUIRED' ? 403 : 409);
         return reply({ ok: true });
@@ -1959,7 +1965,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             typeof input.round_id !== 'string' || !input.round_id || input.round_id.length > 100 ||
             !shopInviteIdPattern.test(input.bet_id) || !['คู่','คี่'].includes(input.bet_type) ||
             typeof input.amount !== 'string' || !/^\d{1,9}(?:\.\d{1,2})?$/.test(input.amount)) fail('BET_INVALID');
-        if (!wholeBahtBet(input.amount)) fail('BET_INVALID');
+        requireHundredBahtBet(input.amount);
         const result = await db.rpc('place_guest_cash_table_bet', {
           p_generation: null, p_shop: shopId, p_uid: claims.sub, p_round: input.round_id, p_id: input.bet_id, p_type: input.bet_type,
           p_amount: input.amount, p_table: input.table_no, p_day: tableDay(), p_staff: true,

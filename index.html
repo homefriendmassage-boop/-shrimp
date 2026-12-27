@@ -368,9 +368,10 @@
 
       <div class="input-group">
         <span>ยอดแทง</span>
-        <input type="number" id="txtAmount" placeholder="ระบุยอดเป็นบาท" min="1" step="1" inputmode="numeric">
+        <input type="number" id="txtAmount" placeholder="100, 200, 300…" min="100" max="999999999" step="100" inputmode="numeric" aria-label="ยอดแทง" aria-describedby="betAmountError">
       </div>
 
+      <p id="betAmountError" role="status" style="color:var(--red-main)" hidden></p>
       <button class="btn-submit" id="btnSubmitBet" onclick="submitBet()">ยืนยันการแทง</button>
 
       <div class="prev-result">
@@ -1412,10 +1413,23 @@
         BET_INVALID: 'กรุณาตรวจสอบข้อมูลและยอดที่กรอก',
         BET_WHOLE_HUNDREDS: 'ยอดแทงต้องเป็นจำนวนเต็มร้อย เช่น 100, 200 หรือ 1,100 บาท',
       };
-      if (error.message === 'BET_MINIMUM') return 'ยอดต่ำกว่าขั้นต่ำต่อบิล';
+      if (error.message === 'BET_MINIMUM') return 'ยอดแทงขั้นต่ำ 100 บาท';
       if (error.message === 'BET_LIMIT') return 'ยอดต้องอยู่ระหว่าง ฿' + error.details.min + ' ถึง ฿' + error.details.max;
       return messages[error.message] || 'ยังยืนยันผลรายการไม่ได้ กรุณาตรวจประวัติหรือลองอีกครั้ง';
     }
+
+    function updateBetAmountError() {
+      const field = document.getElementById('txtAmount');
+      const error = document.getElementById('betAmountError');
+      const amount = field.value;
+      const invalid = field.validity.badInput || (amount !== '' &&
+        (!/^\d{1,9}$/.test(amount) || Number(amount) < 100 || Number(amount) % 100 !== 0));
+      error.hidden = !invalid;
+      error.textContent = invalid ? 'กรอกยอดเต็มร้อย ขั้นต่ำ 100 บาท เช่น 100, 200 หรือ 300' : '';
+      field.setAttribute('aria-invalid', String(invalid));
+      return !invalid;
+    }
+    document.getElementById('txtAmount').addEventListener('input', updateBetAmountError);
 
     async function submitBet() {
       if (betSubmitting) return;
@@ -1429,8 +1443,9 @@
       const amount = field.value.trim();
       if (!selectedBetType) { alert('กรุณาเลือก คู่ หรือ คี่'); return; }
       if (selectedBetType === pausedBetSide) { alert('ฝั่งนี้พักรับแทงชั่วคราว'); return; }
-      if (!/^\d{1,9}$/.test(amount) || Number(amount) < 1) {
-        alert('กรอกยอดแทงเป็นจำนวนเต็มบาท');
+      if (!updateBetAmountError() || !amount) {
+        if (!amount && !field.validity.badInput) alert('กรุณากรอกยอดแทง');
+        field.focus();
         return;
       }
       const details = {
@@ -1449,6 +1464,7 @@
         if (!result.bet_id) throw new Error('BET_UNAVAILABLE');
         pendingBet = null;
         field.value = '';
+        updateBetAmountError();
         selectBet('');
         alert('รับยอดสำเร็จ!');
       } catch (error) {

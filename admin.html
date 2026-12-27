@@ -645,10 +645,12 @@
                 <label><input type="radio" name="side" value="คู่" required><span>คู่</span></label>
                 <label><input type="radio" name="side" value="คี่" required><span>คี่</span></label>
               </fieldset>
-              <label>ยอดเล่น (บาท) <input name="amount" type="number" min="1" max="999999999" step="1" inputmode="numeric" placeholder="ระบุยอดเป็นบาท" class="form-control" required></label>
+              <label>ยอดเล่น (บาท) <input name="amount" type="number" min="100" max="999999999" step="100" inputmode="numeric" placeholder="100, 200, 300…" class="form-control" aria-describedby="tableBetAmountError" required></label>
+              <p id="tableBetAmountError" role="status" style="color:var(--red-main)" hidden></p>
               <div class="table-bet-quick" role="group" aria-label="บวกยอดเล่น">
                 <button type="button" class="btn" data-add-amount="100">+100</button>
                 <button type="button" class="btn" data-add-amount="200">+200</button>
+                <button type="button" class="btn" data-add-amount="300">+300</button>
                 <button type="button" class="btn" data-add-amount="500">+500</button>
                 <button type="button" class="btn" data-add-amount="1000">+1,000</button>
               </div>
@@ -3613,7 +3615,7 @@
       ADMIN_API_HTTP_404: 'ระบบแก้ยอดสำหรับ MC ยังไม่พร้อมใช้งาน',
       BET_LIMIT: 'ยอดเกินช่วงขั้นต่ำหรือสูงสุดต่อบิลโต๊ะ',
       BET_INVALID: 'กรุณาตรวจยอดและเหตุผล',
-      BET_MINIMUM: 'ยอดต่ำกว่าขั้นต่ำต่อบิล',
+      BET_MINIMUM: 'ยอดเล่นขั้นต่ำ 100 บาทต่อบิล',
       BET_WHOLE_HUNDREDS: 'ยอดแทงต้องเป็นจำนวนเต็มร้อย เช่น 100, 200 หรือ 1,100 บาท',
       BET_REMOVE_REASON_REQUIRED: 'กรุณาระบุเหตุผลในการลบยอด ไม่เกิน 300 ตัวอักษร',
       TABLE_CLOSED: 'โต๊ะนี้ปิดหรือซ่อนอยู่',
@@ -3630,6 +3632,13 @@
     function updateTableBetForm(form) {
       const amount = form.elements.amount;
       const value = amount.valueAsNumber || 0;
+      const invalid = amount.validity.badInput || (amount.value !== '' &&
+        (!/^\d{1,9}$/.test(amount.value) || value < 100 || value % 100 !== 0));
+      const error = document.getElementById('tableBetAmountError');
+      error.hidden = !invalid;
+      error.textContent = invalid ? 'กรอกยอดเต็มร้อย ขั้นต่ำ 100 บาท เช่น 100, 200 หรือ 300' : '';
+      amount.setCustomValidity(error.textContent);
+      amount.setAttribute('aria-invalid', String(invalid));
       form.dataset.side = form.elements.side.value;
       const action = form.dataset.mode === 'edit' ? 'บันทึกแก้ยอด' : 'บันทึกยอดเล่น';
       form.querySelector('[type="submit"]').textContent = amount.validity.valid
@@ -3646,7 +3655,7 @@
         if (tableBetForm.querySelector('[type="submit"]').disabled) return;
         const amount = tableBetForm.elements.amount;
         const entered = amount.valueAsNumber;
-        if (Number.isFinite(entered) && (!Number.isInteger(entered) || entered < 0)) {
+        if (Number.isFinite(entered) && (entered % 100 !== 0 || entered < 0)) {
           amount.reportValidity();
           return;
         }
@@ -3707,9 +3716,9 @@
       try {
         const { table, round, mode, bet, expectedSide, expectedAmount } = form.dataset;
         const amount = form.elements.amount.value;
-        if (!/^\d{1,9}$/.test(amount) || Number(amount) < 1) {
-          throw new Error('BET_INVALID');
-        }
+        if (!/^\d{1,9}$/.test(amount)) throw new Error('BET_INVALID');
+        if (Number(amount) < 100) throw new Error('BET_MINIMUM');
+        if (Number(amount) % 100 !== 0) throw new Error('BET_WHOLE_HUNDREDS');
         const side = form.elements.side.value;
         if (!['คู่','คี่'].includes(side)) throw new Error('BET_SIDE_REQUIRED');
         const details = { table_no: table, round_id: round, amount };
