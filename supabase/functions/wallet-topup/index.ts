@@ -78,7 +78,7 @@ Deno.serve(async (req) => {
   const thunder = env("THUNDER_API_KEY");
   const url = env("SUPABASE_URL");
   const key = env("SUPABASE_SERVICE_ROLE_KEY");
-  if (!thunder || !url || !key) return reply("AUTO_CREDIT_DISABLED", 503);
+  if (!url || !key) return reply("AUTO_CREDIT_DISABLED", 503);
   const token = req.headers.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1];
   if (!token || token.length > 16000) return reply("LINE_AUTH_INVALID", 401);
 
@@ -116,20 +116,35 @@ Deno.serve(async (req) => {
       if (!mapping.data) return reply("OA_ACCOUNT_NOT_LINKED", 403);
       uid = mapping.data;
     }
-    const [member, application, account, store] = await Promise.all([
+    const [member, application, account, store, depositProfile] = await Promise.all([
       db.from("users").select("role,member_id").eq("uid", uid).eq("shop_id", shop).eq("status", "Active").maybeSingle(),
       db.from("membership_applications").select("member_id").eq("line_uid", uid).eq("shop_id", shop).eq("state", "Approved").maybeSingle(),
       db.from("wallet_receiving_accounts").select("shop_id").eq("shop_id", shop).eq("enabled", true).lte("auto_credit_from", new Date().toISOString()).limit(1),
       db.from("shops").select("status").eq("shop_id", shop).maybeSingle(),
+      db.from("shop_payment_profiles").select("manual_deposits").eq("shop_id", shop).maybeSingle(),
     ]);
-    if (member.error || application.error || account.error || store.error) return reply("WALLET_UNAVAILABLE", 503);
+    if (member.error || application.error || account.error || store.error || depositProfile.error) return reply("WALLET_UNAVAILABLE", 503);
     if (String(store.data?.status).toLowerCase() !== "active") return reply("SHOP_NOT_AVAILABLE", 403);
     if (!member.data || !application.data || member.data.member_id !== application.data.member_id ||
         member.data.role === "Backer") return reply("PLAYER_ACCESS_REQUIRED", 403);
-    if (!account.data.length) return reply("AUTO_CREDIT_DISABLED", 503);
 
     const digest = await crypto.subtle.digest("SHA-256", await image.arrayBuffer());
     const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    if (depositProfile.data?.manual_deposits === true) {
+      const path = shop + "/" + uid + "/manual-" + crypto.randomUUID() + "." + extensions.get(image.type);
+      const bucket = db.storage.from("slips-private");
+      const upload = await bucket.upload(path, image, { contentType: image.type, upsert: false });
+      if (upload.error) return reply("STORAGE_ERROR", 500);
+      const queued = await db.rpc("queue_manual_wallet_deposit", {
+        p_shop: shop, p_uid: uid, p_amount: amount, p_path: path, p_hash: hash,
+      });
+      if (queued.error) return reply("WALLET_UNAVAILABLE", 503);
+      if (queued.data !== "REVIEW_QUEUED") await bucket.remove([path]).catch(() => {});
+      return reply(queued.data || "WALLET_UNAVAILABLE",
+        ["REVIEW_QUEUED", "REVIEW_ALREADY_QUEUED"].includes(queued.data) ? 200 : 409);
+    }
+    if (!thunder || !account.data.length) return reply("AUTO_CREDIT_DISABLED", 503);
+
     const prior = await db.from("wallet_slip_credits").select("amount")
       .eq("shop_id", shop).eq("uid", uid).eq("image_hash", hash).maybeSingle();
     if (prior.error) return reply("WALLET_UNAVAILABLE", 503);
@@ -219,6 +234,10 @@ Deno.serve(async (req) => {
         ...reference, p_claimed: amount, p_actual: actual, p_reason: reviewReason,
       })
       : await db.rpc("credit_verified_wallet_slip", { ...reference, p_hash: hash, p_amount: amount });
+    if (["WALLET_MANUAL_MODE_CHANGED", "DUPLICATE_SLIP"].includes(credit.error?.message)) {
+      await bucket.remove([path]);
+      return reply(credit.error.message, 409);
+    }
     if (credit.error?.code === "P7201" || credit.error?.code === "23505") {
       await bucket.remove([path]);
       return credit.error.code === "P7201" ? reply("SLIP_QUOTA_EXHAUSTED", 409) : reply("DUPLICATE_SLIP", 409);

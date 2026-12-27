@@ -1570,7 +1570,10 @@
       const block = document.getElementById('depositPayment');
       const feedback = document.getElementById('depositPaymentStatus');
       block.hidden = !transfer || !depositReceiver || !valid;
-      feedback.hidden = !transfer || Boolean(depositReceiver);
+      feedback.hidden = !transfer || Boolean(depositReceiver && !depositReceiver.manual_deposits);
+      if (transfer && depositReceiver?.manual_deposits) {
+        feedback.textContent = 'โอนแล้วแนบสลิป ยอดจะเข้าหลังแอดมินตรวจ';
+      }
       if (remember && transfer) saveDepositDraft(valid ? amount : '');
       if (block.hidden) return;
       document.getElementById('depositBankNumber').value = depositReceiver.bank_number;
@@ -1583,7 +1586,7 @@
       feedback.textContent = 'กำลังโหลดบัญชีรับเงินของร้าน…';
       try {
         const result = await shopPaymentRequest(currentShopId, 'receiver', { shop_login: useShopLogin });
-        depositReceiver ||= result.receiver;
+        depositReceiver = result.receiver;
         feedback.textContent = 'ร้านยังไม่ได้ตั้งค่าบัญชีรับเงิน';
         renderDepositPayment(true);
       } catch {
@@ -1641,7 +1644,7 @@
         document.getElementById('selTransactionType').value = 'ฝากเงิน';
         document.getElementById('selTopupMethod').value = 'โอนเงิน';
         document.getElementById('txtTopupAmount').value = draft.amount;
-        depositReceiver = draft.receiver;
+        // Always fetch the current receiver before displaying a saved amount.
       }
       fillPaymentBanks(document.getElementById('withdrawBank'));
       document.getElementById('topupModal').classList.remove('hidden');
@@ -1802,7 +1805,8 @@
         SLIP_PROVIDER_AUTH: 'ร้านยังเชื่อมบริการตรวจสลิปไม่ได้ กรุณาส่งสลิปเดิมให้แอดมินตรวจ',
         SLIP_BEFORE_ACCOUNT_ENABLED: 'เวลาบนสลิปอยู่ก่อนบัญชีนี้เริ่มตรวจอัตโนมัติ กรุณาติดต่อแอดมินด้วยสลิปเดิม',
         SLIP_NOT_VERIFIED: 'ตรวจสลิปไม่ผ่าน ลองใช้ไฟล์ต้นฉบับจากแอปธนาคาร ถ้ายังไม่ผ่านให้ส่งสลิปเดิมให้แอดมินตรวจ โดยไม่ต้องโอนซ้ำ',
-        PLAYER_ACCESS_REQUIRED: 'บัญชีนี้ยังใช้การเติมอัตโนมัติไม่ได้ กรุณาติดต่อแอดมิน',
+        PLAYER_ACCESS_REQUIRED: 'บัญชีนี้ยังใช้การฝากเงินไม่ได้ กรุณาติดต่อแอดมิน',
+        WALLET_MANUAL_MODE_CHANGED: 'ร้านเพิ่งเปลี่ยนวิธีตรวจสลิป กรุณาเปิดหน้าฝากเงินใหม่แล้วใช้สลิปเดิม',
       };
       const code = /^[A-Z][A-Z0-9_]{1,79}$/.test(result?.code || '') ? result.code : 'HTTP_' + response.status;
       if (!Object.hasOwn(messages, code)) void loadWalletRequests();
@@ -1828,6 +1832,10 @@
         return;
       }
       const needsSlip = type === 'ฝากเงิน' && method === 'โอนเงิน';
+      if (needsSlip && !depositReceiver) {
+        alert('ยังโหลดบัญชีรับเงินของร้านไม่ได้ กรุณาเปิดหน้าฝากเงินใหม่');
+        return;
+      }
       const slipFile = needsSlip ? document.getElementById('fileSlip').files[0] : null;
       if (needsSlip && !slipFile) {
         alert('กรุณาแนบรูปสลิปโอนเงิน');

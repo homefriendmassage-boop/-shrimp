@@ -574,6 +574,13 @@
           <div class="form-group"><label for="shopPaymentBank">ธนาคาร</label><select id="shopPaymentBank" class="form-control" required><option value="">เลือกธนาคาร</option></select></div>
           <div class="form-group"><label for="shopPaymentNumber">เลขบัญชี</label><input id="shopPaymentNumber" class="form-control" inputmode="numeric" maxlength="24" required></div>
           <div class="form-group"><label for="shopPaymentPromptPay">เลขพร้อมเพย์</label><input id="shopPaymentPromptPay" class="form-control" inputmode="numeric" maxlength="20" required></div>
+          <div class="form-group">
+            <label><input type="checkbox" id="shopManualDeposits" disabled> ให้แอดมินตรวจสลิปฝากเงินชั่วคราว</label>
+            <div id="shopManualReceiver" hidden>
+              <label for="shopManualAccountName">ชื่อเจ้าของบัญชีตามธนาคาร</label>
+              <input id="shopManualAccountName" class="form-control" maxlength="150">
+            </div>
+          </div>
           <fieldset id="shopPaymentExtra" hidden>
             <legend>ข้อมูลสำหรับบัญชีธนาคารใหม่</legend>
             <div class="form-group"><label for="shopPaymentNameTh">ชื่อเจ้าของบัญชีภาษาไทย</label><input id="shopPaymentNameTh" class="form-control" maxlength="150"></div>
@@ -1723,18 +1730,35 @@
     // ==========================================
     // คิวรอดำเนินการ 
     // ==========================================
+    const manualDeposits = document.getElementById('shopManualDeposits');
+    const manualAccountName = document.getElementById('shopManualAccountName');
+    function renderManualDepositSettings() {
+      document.getElementById('shopManualReceiver').hidden = !manualDeposits.checked;
+      manualAccountName.required = manualDeposits.checked;
+      if (manualDeposits.checked) document.getElementById('shopPaymentExtra').hidden = true;
+    }
+    manualDeposits.addEventListener('change', renderManualDepositSettings);
+
     async function loadShopPaymentSettings() {
       const bank = document.getElementById('shopPaymentBank');
       const status = document.getElementById('shopPaymentStatus');
       fillPaymentBanks(bank);
+      manualDeposits.disabled = true;
+      manualDeposits.checked = false;
+      renderManualDepositSettings();
       document.getElementById('shopPaymentExtra').hidden = true;
       for (const field of ['shopPaymentNameTh', 'shopPaymentNameEn', 'shopPaymentType']) document.getElementById(field).value = '';
       document.getElementById('shopPaymentSettings').classList.remove('hidden');
       try {
-        const { receiver } = await shopPaymentRequest(currentShopId, 'settings');
+        const { receiver, manual_deposits_available } = await shopPaymentRequest(currentShopId, 'settings');
         bank.value = receiver?.bank_code || '';
         document.getElementById('shopPaymentNumber').value = receiver?.bank_number || '';
         document.getElementById('shopPaymentPromptPay').value = receiver?.promptpay || '';
+        manualDeposits.disabled = manual_deposits_available !== true &&
+          !(receiver && Object.hasOwn(receiver, 'manual_deposits'));
+        manualDeposits.checked = receiver?.manual_deposits === true;
+        manualAccountName.value = receiver?.account_name || '';
+        renderManualDepositSettings();
         status.textContent = receiver?.account_name || '';
       } catch {
         status.textContent = 'โหลดบัญชีรับเงินไม่สำเร็จ';
@@ -1754,7 +1778,8 @@
           bank_code: document.getElementById('shopPaymentBank').value,
           bank_number: document.getElementById('shopPaymentNumber').value,
           promptpay: document.getElementById('shopPaymentPromptPay').value,
-          ...(!extra.hidden ? {
+          manual_deposits: manualDeposits.checked,
+          ...(manualDeposits.checked ? { name_th: manualAccountName.value } : !extra.hidden ? {
             name_th: document.getElementById('shopPaymentNameTh').value,
             name_en: document.getElementById('shopPaymentNameEn').value,
             account_type: document.getElementById('shopPaymentType').value,
@@ -1762,9 +1787,10 @@
         });
         extra.hidden = true;
         for (const input of extra.querySelectorAll('input, select')) input.value = '';
-        status.textContent = 'บันทึกแล้ว · ' + saved.account_name;
+        status.textContent = 'บันทึกแล้ว · ' + saved.account_name +
+          (manualDeposits.checked ? ' · แอดมินตรวจสลิป' : '');
       } catch (error) {
-        if (error.message === 'RECEIVER_DETAILS_REQUIRED') extra.hidden = false;
+        if (error.message === 'RECEIVER_DETAILS_REQUIRED' && !manualDeposits.checked) extra.hidden = false;
         status.textContent = ({
           RECEIVER_DETAILS_REQUIRED: 'กรอกชื่อบัญชีภาษาไทย ภาษาอังกฤษ และประเภทบัญชี แล้วกดบันทึกอีกครั้ง',
           THUNDER_ACCOUNT_SETUP_FAILED: 'เชื่อมบัญชีกับระบบตรวจสลิปไม่สำเร็จ บัญชีรับเงินเดิมยังใช้งานอยู่หากเคยตั้งไว้',
@@ -1860,7 +1886,7 @@
              }
              const manage = card.querySelector('[data-manage-wallet]');
              const reject = card.querySelector('[data-reject-wallet]');
-             manage.textContent = r.fee_option === 'slip_review' ? 'ตรวจสลิป' : r.type === 'ฝากเงิน' ? 'เติมเงิน' : r.type;
+             manage.textContent = ['slip_review','manual_slip'].includes(r.fee_option) ? 'ตรวจสลิป' : r.type === 'ฝากเงิน' ? 'เติมเงิน' : r.type;
              const submitting = walletDecision?.submitting && walletDecision.id === r.id;
              manage.disabled = Boolean(submitting) || (r.type === 'ถอนเงิน' && !payoutReady);
              reject.disabled = Boolean(submitting);
@@ -1888,7 +1914,7 @@
       payoutSlip.value = '';
       payoutSlip.required = needsPayoutSlip;
       document.getElementById('walletPayoutSlipLabel').hidden = !needsPayoutSlip;
-      const needsReview = deposit && request.fee_option === 'slip_review';
+      const needsReview = deposit && ['slip_review','manual_slip'].includes(request.fee_option);
       const action = deposit ? 'เติมเงิน' : request.type;
       const bonusFee = Math.round(Number(request.amount) * 10) / 100;
       const note = request.type === 'ถอนโบนัส'
@@ -2002,7 +2028,9 @@
             AMOUNT_AND_RECEIVER: 'ยอดที่ลูกค้ากรอกต่างจากยอดในสลิป และต้องตรวจบัญชีผู้รับ',
           };
           const money = value => Number(value).toLocaleString('th-TH', { style: 'currency', currency: 'THB' });
-          noteElement.textContent = [
+          noteElement.textContent = review.reason === 'MANUAL'
+            ? 'ลูกค้าแจ้งยอด ' + money(review.claimed_amount) + ' · ตรวจยอดเงินเข้าจริงและเช็กสลิปซ้ำก่อนอนุมัติ'
+            : [
             reasons[review.reason],
             'ลูกค้ากรอก ' + money(review.claimed_amount) + ' · ยอดจริง ' + money(review.slip_amount),
             'เลขอ้างอิง ' + review.transaction_ref,

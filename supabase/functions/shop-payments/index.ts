@@ -129,10 +129,10 @@ export function createShopPaymentsHandler({ env, fetcher = fetch, createDb = cre
         return reply({ ok: true, bank_account: receiver.data.verified_bank_number });
       }
       if (action === 'settings' || action === 'receiver') {
-        const profile = await db.from('shop_payment_profiles').select('bank_code,bank_number,account_name,promptpay')
+        const profile = await db.from('shop_payment_profiles').select('bank_code,bank_number,account_name,promptpay,manual_deposits')
           .eq('shop_id', shop).maybeSingle();
         if (profile.error) return fail('PAYMENTS_UNAVAILABLE', 503);
-        return reply({ ok: true, receiver: profile.data });
+        return reply({ ok: true, receiver: profile.data, manual_deposits_available: true });
       }
       const bank = input.destination_kind === 'promptpay' && action === 'withdraw_start' ? '000' : input.bank_code;
       const number = digits(input.bank_number);
@@ -150,7 +150,10 @@ export function createShopPaymentsHandler({ env, fetcher = fetch, createDb = cre
         if ((registered.data && registered.data.shop_id !== shop) || platform.data.length || duplicateProxy.data.length) {
           return fail('RECEIVER_CONFLICT', 409);
         }
-        let name = await verifiedBankAccount(bank, number);
+        const manual = input.manual_deposits === true;
+        let name = manual && typeof input.name_th === 'string' ? input.name_th.trim() : '';
+        if (manual && (!name || name.length > 150)) return fail('RECEIVER_DETAILS_REQUIRED', 409);
+        if (!manual) name = await verifiedBankAccount(bank, number);
         if (!name) {
           const nameTh = typeof input.name_th === 'string' ? input.name_th.trim() : '';
           const nameEn = typeof input.name_en === 'string' ? input.name_en.trim() : '';
@@ -169,8 +172,8 @@ export function createShopPaymentsHandler({ env, fetcher = fetch, createDb = cre
           name = await verifiedBankAccount(bank, number);
           if (!name) return fail('THUNDER_ACCOUNT_SETUP_FAILED', 409);
         }
-        const saved = await db.rpc('set_shop_payment_profile', {
-          p_shop: shop, p_bank: bank, p_number: number, p_name: name, p_promptpay: promptpay,
+        const saved = await db.rpc('set_shop_deposit_receiver', {
+          p_shop: shop, p_bank: bank, p_number: number, p_name: name, p_promptpay: promptpay, p_manual: manual,
         });
         if (saved.error || saved.data !== 'SAVED') return fail(saved.data || 'PAYMENTS_UNAVAILABLE', 409);
         return reply({ ok: true, account_name: name });
@@ -190,9 +193,14 @@ export function createShopPaymentsHandler({ env, fetcher = fetch, createDb = cre
         if (!Number.isInteger(input.request_id) || input.request_id < 1 || input.request_id > 2147483647) {
           return fail('WALLET_REQUEST_INVALID');
         }
-        const pending = await db.from('topup_requests').select('wallet_slip_id,uid')
+        const pending = await db.from('topup_requests').select('wallet_slip_id,uid,amount,manual_slip_path')
           .eq('shop_id', shop).eq('id', input.request_id).eq('status', 'Pending').maybeSingle();
         if (pending.error) return fail('PAYMENTS_UNAVAILABLE', 503);
+        if (pending.data?.manual_slip_path) {
+          const signed = await db.storage.from('slips-private').createSignedUrl(pending.data.manual_slip_path, 300);
+          if (signed.error || !signed.data?.signedUrl) return fail('PAYMENTS_UNAVAILABLE', 503);
+          return reply({ ok: true, review: { reason: 'MANUAL', claimed_amount: pending.data.amount, image_url: signed.data.signedUrl } });
+        }
         if (!pending.data?.wallet_slip_id) return fail('REQUEST_NOT_PENDING', 409);
 
         const review = await db.from('slip_verifications').select('claimed_amount,slip_amount,error_code,storage_path,transaction_ref')
