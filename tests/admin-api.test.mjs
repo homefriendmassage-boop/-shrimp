@@ -1167,7 +1167,8 @@ test('wallet payout requires a slip and retries LINE delivery with the same key'
 });
 
 test('MC saves a canonical YouTube link scoped to the active shop and viewers use it directly', async () => {
-  const links = { SHOP_005: 'https://www.youtube.com/live/3QIGCqAwm0k' };
+  const cameraSettings = { SHOP_005: { live_video_id: '3QIGCqAwm0k', channel_id: 'UCJkaC08luEhU5EmvZbLqLTg', camera_name: 'Big Bear' } };
+  const viewingLink = 'https://homefriendmassage-boop.github.io/-shrimp/shrimp-cam.html?site=SHOP_005';
   const calls = [];
   const handler = makeHandler({
     env: name => ({ LINE_CHANNEL_ID_ADMIN: 'channel', SUPABASE_URL: 'https://example.supabase.co',
@@ -1188,21 +1189,19 @@ test('MC saves a canonical YouTube link scoped to the active shop and viewers us
       },
       from(table) {
         const filters = {};
+        let update;
         return {
+          update(values) { update = values; return this; },
           select() { return this; },
           eq(key, value) { filters[key] = value; return this; },
           async maybeSingle() {
             const shop = filters.shop_id;
             if (table === 'shops') return { data: { status: 'active', live_enabled: true } };
             if (table === 'users') return { data: { role: shop === 'SHOP_005' ? 'MC' : 'Operator', status: 'Active' } };
-            if (table === 'shop_live_links') return { data: links[shop] ? { live_url: links[shop] } : null };
+            if (table === 'shop_live_links') return { data: { live_url: viewingLink } };
             assert.equal(table, 'shop_camera_settings');
-            return { data: null };
-          },
-          async upsert(row) {
-            assert.equal(table, 'shop_live_links');
-            links[row.shop_id] = row.live_url;
-            return {};
+            if (update && cameraSettings[shop]) Object.assign(cameraSettings[shop], update);
+            return { data: cameraSettings[shop] ?? null };
           },
         };
       },
@@ -1212,7 +1211,11 @@ test('MC saves a canonical YouTube link scoped to the active shop and viewers us
   assert.equal((await handler(request({ ...save, shop_id: 'SHOP_001', live_url: 'https://youtu.be/eMVa7i1unQY' }))).status, 403);
   assert.equal((await handler(request({ ...save, live_url: 'https://youtube.com.example/live/eMVa7i1unQY' }))).status, 400);
   assert.equal((await handler(request({ ...save, live_url: 'https://youtu.be/eMVa7i1unQY?si=test' }))).status, 200);
-  assert.deepEqual(links, { SHOP_005: 'https://www.youtube.com/live/eMVa7i1unQY' });
+  const read = await handler(request({ ...save, operation: 'read' }));
+  assert.equal((await read.json()).live_url, 'https://www.youtube.com/live/eMVa7i1unQY');
+  assert.deepEqual(cameraSettings, { SHOP_005: {
+    live_video_id: 'eMVa7i1unQY', channel_id: 'UCJkaC08luEhU5EmvZbLqLTg', camera_name: 'Big Bear',
+  } });
   const camera = await handler(request({ action: 'public_shop_camera', shop_id: 'SHOP_005' }));
   const result = await camera.json();
   assert.equal(result.camera.live_video_id, 'eMVa7i1unQY');

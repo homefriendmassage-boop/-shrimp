@@ -1762,8 +1762,10 @@
         shopLiveLinkInput.value = result.live_url;
         shopLiveLinkStatus.textContent = result.live_enabled ? '' : 'ร้านยังปิดสิทธิ์ดูไลฟ์อยู่';
         shopLiveLinkInput.disabled = shopLiveLinkSave.disabled = false;
-      } catch {
-        if (shop === currentShopId) shopLiveLinkStatus.textContent = 'โหลดลิงก์ไม่ได้ ลองปิดแล้วเปิดหัวข้อนี้อีกครั้ง';
+      } catch (error) {
+        if (shop === currentShopId) shopLiveLinkStatus.textContent = error.message === 'SHOP_CAMERA_NOT_CONFIGURED'
+          ? 'ให้ Superadmin ตั้งค่ากล้องของร้านใน SaaS ครั้งแรกก่อน'
+          : 'โหลดลิงก์ไม่ได้ ลองปิดแล้วเปิดหัวข้อนี้อีกครั้ง';
       }
     });
 

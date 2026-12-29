@@ -794,17 +794,12 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         const shop = await db.from('shops').select('shop_name,status,live_enabled').eq('shop_id', shopId).maybeSingle();
         if (shop.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
         if (!shop.data || String(shop.data.status).toLowerCase() !== 'active') fail('SHOP_NOT_AVAILABLE', 404);
-        const [camera, link] = await Promise.all([
-          db.from('shop_camera_settings').select('camera_name,channel_id,live_video_id')
-            .eq('shop_id', shopId).maybeSingle(),
-          db.from('shop_live_links').select('live_url').eq('shop_id', shopId).maybeSingle(),
-        ]);
-        if (camera.error || link.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
-        const videoId = shop.data.live_enabled === true ? youtubeLiveVideoId(link.data?.live_url) : null;
-        if (videoId) {
-          const direct = { camera_name: camera.data?.camera_name || 'กล้องถ่ายทอดสด',
-            channel_id: null, live_video_id: videoId };
-          return reply({ ok: true, shop_name: shop.data.shop_name || shopId, camera: direct,
+        const camera = await db.from('shop_camera_settings').select('camera_name,channel_id,live_video_id')
+          .eq('shop_id', shopId).maybeSingle();
+        if (camera.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
+        if (camera.data?.live_video_id) {
+          const direct = { ...camera.data, channel_id: null };
+          return reply({ ok: true, shop_name: shop.data.shop_name || shopId, camera: camera.data,
             live_status: await cameraStatus(direct), automatic_live: false, manual_live: true });
         }
         if (!camera.data) fail('SHOP_CAMERA_NOT_CONFIGURED', 404);
@@ -1663,19 +1658,21 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       }
       if (input.action === 'staff_shop_live_link') {
         if (!['Admin','Superadmin','MC'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
+        let camera;
         if (input.operation === 'read') {
-          const link = await db.from('shop_live_links').select('live_url').eq('shop_id', shopId).maybeSingle();
-          if (link.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
-          return reply({ ok: true, live_url: link.data?.live_url ?? '', live_enabled: shop.data.live_enabled === true });
-        }
-        if (input.operation !== 'save' || typeof input.live_url !== 'string') fail('LIVE_URL_INVALID', 400);
-        const value = input.live_url.trim();
-        const id = value ? youtubeLiveVideoId(value) : null;
-        if (value && !id) fail('LIVE_URL_INVALID', 400);
-        const liveUrl = id ? 'https://www.youtube.com/live/' + id : null;
-        const saved = await db.from('shop_live_links').upsert({ shop_id: shopId, live_url: liveUrl });
-        if (saved.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
-        return reply({ ok: true, live_url: liveUrl ?? '', live_enabled: shop.data.live_enabled === true });
+          camera = await db.from('shop_camera_settings').select('live_video_id').eq('shop_id', shopId).maybeSingle();
+        } else if (input.operation === 'save' && typeof input.live_url === 'string') {
+          const value = input.live_url.trim();
+          const id = value ? youtubeLiveVideoId(value) : null;
+          if (value && !id) fail('LIVE_URL_INVALID', 400);
+          camera = await db.from('shop_camera_settings').update({ live_video_id: id })
+            .eq('shop_id', shopId).select('live_video_id').maybeSingle();
+        } else fail('LIVE_URL_INVALID', 400);
+        if (camera.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
+        if (!camera.data) fail('SHOP_CAMERA_NOT_CONFIGURED', 409);
+        return reply({ ok: true, live_url: camera.data.live_video_id
+          ? 'https://www.youtube.com/live/' + camera.data.live_video_id : '',
+          live_enabled: shop.data.live_enabled === true });
       }
       if (input.action === 'wallet_notice_open') {
         if (!['Admin', 'Superadmin'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
