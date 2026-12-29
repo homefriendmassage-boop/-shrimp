@@ -658,7 +658,19 @@
         document.getElementById(id).hidden = false;
       }
       document.getElementById('memberIdDisplay').textContent = 'ตัวอย่าง';
-      document.getElementById('tableDisplay').textContent = 'สมาชิกตัวอย่าง';
+      const name = document.getElementById('tableDisplay');
+      const avatar = document.getElementById('profileImage');
+      name.textContent = currentShopId;
+      avatar.removeAttribute('src');
+      avatar.alt = '';
+      avatar.style.visibility = 'hidden';
+      void fetchPlayerEntry(currentShopId, playerTimeoutSignal(6000)).then(shop => {
+        if (shop?.shop_name) name.textContent = shop.shop_name;
+        if (!shop?.shop_picture_url) return;
+        avatar.onload = () => { avatar.style.visibility = 'visible'; };
+        avatar.alt = 'โปรไฟล์ ' + name.textContent;
+        avatar.src = shop.shop_picture_url;
+      }).catch(() => {});
       document.getElementById('bottomNavMenu').style.display = 'flex';
       const back = document.getElementById('switchToAdmin');
       back.href = 'admin.html?shop=' + encodeURIComponent(currentShopId) + '&tab=control';
@@ -1060,7 +1072,19 @@
         document.getElementById('modeTable').classList.toggle('active', mode === 'table');
         document.getElementById('modePrivate').classList.toggle('active', mode === 'private');
         document.getElementById('creditLabel').textContent = mode === 'table' ? 'ยอดโต๊ะตัวอย่าง' : 'Wallet ส่วนตัว';
-        document.getElementById('tableDisplay').textContent = 'สมาชิกตัวอย่าง';
+        const name = document.getElementById('tableDisplay');
+      const avatar = document.getElementById('profileImage');
+      name.textContent = currentShopId;
+      avatar.removeAttribute('src');
+      avatar.alt = '';
+      avatar.style.visibility = 'hidden';
+      void fetchPlayerEntry(currentShopId, playerTimeoutSignal(6000)).then(shop => {
+        if (shop?.shop_name) name.textContent = shop.shop_name;
+        if (!shop?.shop_picture_url) return;
+        avatar.onload = () => { avatar.style.visibility = 'visible'; };
+        avatar.alt = 'โปรไฟล์ ' + name.textContent;
+        avatar.src = shop.shop_picture_url;
+      }).catch(() => {});
         selectedBetType = '';
         document.getElementById('btnEven').classList.remove('selected');
         document.getElementById('btnOdd').classList.remove('selected');

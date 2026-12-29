@@ -721,14 +721,14 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
     ]);
     if (shop.error || runtime.error) fail('DATABASE_ERROR', 500);
     if (shop.data?.status !== 'active') fail('SHOP_NOT_AVAILABLE', 404);
-    const details = { ok: true, share_enabled: features.tables, shop_name: shop.data.shop_name, add_friend_url: null, player_liff_id: shop.data.line_oa_bot_uid ? shopPlayerLiff(env, shopId, shop.data.player_liff_override) : null };
+    const details = { ok: true, share_enabled: features.tables, shop_name: shop.data.shop_name, shop_picture_url: null, add_friend_url: null, player_liff_id: shop.data.line_oa_bot_uid ? shopPlayerLiff(env, shopId, shop.data.player_liff_override) : null };
     const token = runtime.data?.line_oa_token?.trim();
     if (!token) return details;
 
     const bot = shop.data.line_oa_bot_uid;
     const cached = entryAccounts.get(shopId);
     if (cached && cached.bot === bot && cached.until > Date.now()) {
-      return { ...details, add_friend_url: cached.url };
+      return { ...details, add_friend_url: cached.url, shop_picture_url: cached.picture };
     }
     try {
       const response = await fetcher('https://api.line.me/v2/bot/info', {
@@ -740,8 +740,9 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           !/^@[a-zA-Z0-9._-]{1,40}$/.test(info.basicId)) return details;
       const url = 'https://line.me/R/ti/p/' + encodeURIComponent(info.basicId);
       if (entryAccounts.size >= 256) entryAccounts.delete(entryAccounts.keys().next().value);
-      entryAccounts.set(shopId, { bot, url, until: Date.now() + 60000 });
-      return { ...details, add_friend_url: url };
+      const picture = lineProfilePicture(info.pictureUrl);
+      entryAccounts.set(shopId, { bot, url, picture, until: Date.now() + 60000 });
+      return { ...details, add_friend_url: url, shop_picture_url: picture };
     } catch {
       return details;
     }

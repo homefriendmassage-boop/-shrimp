@@ -248,21 +248,22 @@ test('player entry exposes only the requested active shop name and verified add-
       assert.equal(url, 'https://api.line.me/v2/bot/info');
       const token = options.headers.Authorization.replace('Bearer ', '');
       lookedUp.push(token);
-      return Response.json({ userId: 'bot-one', basicId: token === 'demo-token' ? '@demo' : '@one' });
+      return Response.json({ userId: 'bot-one', basicId: token === 'demo-token' ? '@demo' : '@one',
+        pictureUrl: token === 'one-token' ? 'https://profile.line-scdn.net/one' : 'http://example.com/invalid' });
     },
   });
   const entry = shop_id => handler(request({ action: 'player_entry', shop_id }, { authorization: '' }));
   assert.deepEqual(await (await entry('SHOP_000')).json(), {
-    ok: true, share_enabled: true, shop_name: 'Demo', add_friend_url: 'https://line.me/R/ti/p/%40demo', player_liff_id: null,
+    ok: true, share_enabled: true, shop_name: 'Demo', shop_picture_url: null, add_friend_url: 'https://line.me/R/ti/p/%40demo', player_liff_id: null,
   });
   assert.deepEqual(await (await entry('SHOP_001')).json(), {
-    ok: true, share_enabled: true, shop_name: 'One', add_friend_url: 'https://line.me/R/ti/p/%40one', player_liff_id: '12345-AbC',
+    ok: true, share_enabled: true, shop_name: 'One', shop_picture_url: 'https://profile.line-scdn.net/one', add_friend_url: 'https://line.me/R/ti/p/%40one', player_liff_id: '12345-AbC',
   });
   assert.equal((await (await entry('SHOP_002')).json()).add_friend_url, null);
   assert.equal((await entry('SHOP_003')).status, 404);
   assert.equal((await (await entry('SHOP_004')).json()).add_friend_url, null);
   assert.equal((await entry('OTHER')).status, 400);
-  await entry('SHOP_001');
+  assert.equal((await (await entry('SHOP_001')).json()).shop_picture_url, 'https://profile.line-scdn.net/one');
   assert.deepEqual(lookedUp, ['demo-token', 'one-token', 'wrong-token']);
 });
 test('client sends LINE token and query, surfaces rejected requests without success', async () => {
