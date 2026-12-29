@@ -62,6 +62,8 @@
     .btn-yellow { background: var(--yellow-main); }
     .btn-blue { background: var(--blue-main); }
     .btn-red { background: var(--red-main); }
+    #tableRoundControls .btn-group { margin-block: 8px; }
+    #tableRoundControls { margin-bottom: 10px; }
     #roundSidePauseControls .btn-blue { background: #1d4ed8; }
     #roundSidePauseControls .btn-red { background: #b91c1c; }
     #roundSidePauseControls [aria-pressed="true"] {
@@ -448,6 +450,8 @@
             <div class="admin-stat-box odd"><div class="astat-label">คี่ • ODD</div><div class="astat-val" id="adminOddAmt">฿0</div><div class="astat-count" id="adminOddCount">0 โต๊ะ/บิล</div></div>
           </div>
         </div>
+        <div id="controlRoundActions">
+          <div id="sharedRoundActions">
         <div class="btn-group">
           <button class="btn btn-green" id="btnOpenRound" onclick="controlRound('createRound')"><i class="fa-solid fa-play"></i> 1. เปิดรอบใหม่</button>
           <button class="btn btn-yellow" id="btnCloseBetting" onclick="prepareCloseBetting()"><i class="fa-solid fa-pause"></i> 2. ปิดรับแทง</button>
@@ -457,6 +461,8 @@
           <button type="button" class="btn btn-red" data-side="คี่" onclick="setRoundSidePause(this.dataset.side)" disabled>พักรับคี่</button>
         </div>
         <p id="roundSidePauseStatus" role="status" class="hidden" style="color:var(--text-muted);margin:8px 0"></p>
+          </div>
+        </div>
         <details id="shopLiveLinkSettings" class="hidden" style="margin:12px 0">
           <summary>ลิงก์ไลฟ์ YouTube ของร้าน</summary>
           <form id="shopLiveLinkForm" style="margin-top:8px">
@@ -469,6 +475,8 @@
         </details>
         <p id="roundNoticeStatus" role="status" style="color:var(--text-muted);margin:8px 0"></p>
         
+        <div id="controlRoundResult">
+          <div id="sharedRoundResult">
         <div id="resolverStatusMsg" style="display: none; background: rgba(139, 92, 246, 0.2); border: 1px solid #8b5cf6; padding: 10px; border-radius: 8px; text-align: center; color: #8b5cf6; font-size: 0.9rem; margin-bottom: 15px;">
            <i class="fa-solid fa-check-circle"></i> ยืนยันการรับจบโดย: <span id="txtResolverName" style="font-weight: bold;">-</span>
         </div>
@@ -476,8 +484,10 @@
         <div class="form-group" style="border-top: 1px dashed var(--card-border); padding-top: 15px; margin-bottom: 0;">
           <label>น้ำหนักกุ้ง (กรัม)</label>
           <div style="display: flex; gap: 10px;">
-            <input type="number" id="txtShrimpWeight" aria-label="น้ำหนักกุ้ง (กรัม)" class="form-control" placeholder="เช่น 54" style="flex: 2;">
+            <input type="number" id="txtShrimpWeight" inputmode="numeric" aria-label="น้ำหนักกุ้ง (กรัม)" class="form-control" placeholder="เช่น 54" style="flex: 2;">
             <button class="btn btn-orange" id="btnFinalize" style="flex: 1;" onclick="submitFinalize()"><i class="fa-solid fa-scale-balanced"></i> คำนวณ + ตัดผล</button>
+          </div>
+        </div>
           </div>
         </div>
       </div>
@@ -647,15 +657,15 @@
             </div>
             <section aria-label="ยอดรับรวมของรอบ">
               <dl class="table-cash-totals" style="grid-template-columns:repeat(3,minmax(0,1fr))">
-                <div><dt>รับรวมฝั่งคู่</dt><dd id="tableRoundEven">—</dd></div>
-                <div><dt>รับรวมฝั่งคี่</dt><dd id="tableRoundOdd">—</dd></div>
+                <div><dt style="color:var(--blue-main)">รับรวมฝั่งคู่</dt><dd id="tableRoundEven">—</dd></div>
+                <div><dt style="color:var(--red-main)">รับรวมฝั่งคี่</dt><dd id="tableRoundOdd">—</dd></div>
                 <div><dt>ส่วนต่าง</dt><dd id="tableRoundGap">—</dd></div>
               </dl>
               <p id="tableRoundTotalsStatus" role="status" hidden></p>
             </section>
-            <div id="tableRoundButtons" class="btn-group hidden">
-              <button type="button" id="tableOpenRound" class="btn btn-green" onclick="document.getElementById('btnOpenRound').click()">เปิดรอบใหม่</button>
-              <button type="button" id="tableCloseRound" class="btn btn-yellow" onclick="document.getElementById('btnCloseBetting').click()">ปิดรับแทง</button>
+            <div id="tableRoundControls" class="hidden">
+              <div id="tableRoundActionSlot"></div>
+              <div id="tableRoundResultSlot"></div>
             </div>
             <div id="tableListContainer"></div>
           </section>
@@ -1526,6 +1536,12 @@
         if (tab === 'tables' && !canOpenTableWorkspace()) tab = 'control';
         const showTables = tab === 'tables';
         document.body.classList.toggle('table-workspace', showTables);
+        const showRoundControls = showTables && ['Admin','Superadmin','MC','Cashier'].includes(currentUserRole);
+        document.getElementById('tableRoundControls').classList.toggle('hidden', !showRoundControls);
+        document.getElementById(showRoundControls ? 'tableRoundActionSlot' : 'controlRoundActions')
+          .append(document.getElementById('sharedRoundActions'));
+        document.getElementById(showRoundControls ? 'tableRoundResultSlot' : 'controlRoundResult')
+          .append(document.getElementById('sharedRoundResult'));
         document.getElementById('cashierCashSummary').classList.toggle('hidden', !showTables || !canCorrectCashBets());
         const tablesTab = document.getElementById('tabTables');
         tablesTab.classList.toggle('active', showTables);
@@ -3039,15 +3055,6 @@
 
     let dashboardRequest = 0;
     let mcReadyRoundId = null;
-    function renderTableRoundControls(round = tableRound) {
-      const allowed = ['Admin','Superadmin','MC','Cashier'].includes(currentUserRole);
-      document.getElementById('tableRoundButtons').classList.toggle('hidden', !allowed);
-      document.getElementById('tableOpenRound').disabled = !allowed ||
-        Boolean(round && round.status !== 'Ended') || document.getElementById('btnOpenRound').disabled;
-      document.getElementById('tableCloseRound').disabled = !allowed ||
-        !round || round.status !== 'Open' || document.getElementById('btnCloseBetting').disabled;
-    }
-
     function renderTableRoundTotals(totals, failed = false) {
       const even = Number(totals?.even);
       const odd = Number(totals?.odd);
@@ -3125,7 +3132,7 @@
           if (inTableWorkspace && tableRound?.id !== r.round_id) renderTableRoundTotals(null);
           const [{ data: bets }, roundTotals] = await Promise.all([
             _supabase.from('bets').select('*').eq('shop_id', currentShopId).eq('round_id', r.round_id).neq('status', 'Cancelled').order('bet_id', { ascending: false }),
-            inTableWorkspace ? _supabase.readStaffTableRoundTotals(r.round_id).catch(() => null) : null,
+            _supabase.readStaffTableRoundTotals(r.round_id).catch(() => null),
           ]);
           if (request !== dashboardRequest) return;
           const showingTables = document.body.classList.contains('table-workspace');
@@ -3138,7 +3145,6 @@
           }
           tableRound = { id: r.round_id, sidePauseAvailable: Object.hasOwn(r, 'paused_bet_side'), status: r.status, betsComplete: Array.isArray(bets) && bets.length < 1000,
             locked: r.settlement_weight != null || (bets || []).some(b => ['Win','Lose'].includes(b.status)), bets: (bets || []).filter(b => b.play_mode === 'table') };
-          renderTableRoundControls();
           if (inTableWorkspace) renderTableRoundTotals(roundTotals?.totals, !roundTotals);
           renderTableGrid();
           if (currentUserRole === 'MC') return;
@@ -3157,6 +3163,11 @@
               fl.appendChild(row);
             });
           } else { fl.innerHTML = '<div style="text-align:center; color:var(--text-muted); padding:15px;">ยังไม่มีรายการแทงในรอบนี้</div>'; }
+          if (roundTotals?.totals && Number.isFinite(Number(roundTotals.totals.even)) &&
+              Number.isFinite(Number(roundTotals.totals.odd))) {
+            ea = Number(roundTotals.totals.even);
+            oa = Number(roundTotals.totals.odd);
+          }
           document.getElementById('adminEvenAmt').innerText = `฿${ea.toLocaleString()}`; document.getElementById('adminEvenCount').innerText = `${et.size} โต๊ะ/บิล`;
           document.getElementById('adminOddAmt').innerText = `฿${oa.toLocaleString()}`; document.getElementById('adminOddCount').innerText = `${ot.size} โต๊ะ/บิล`;
         } else {
@@ -3167,7 +3178,6 @@
             if (request !== dashboardRequest) return;
           }
           tableRound = null;
-          renderTableRoundControls();
           renderTableRoundTotals(null);
           mcReadyRoundId = null;
           if (currentUserRole !== 'MC') renderTableGrid();
@@ -3227,7 +3237,6 @@
       const shop = currentShopId;
       button.disabled = true;
       button.textContent = 'กำลังเปิด...';
-      renderTableRoundControls();
       try {
         const { round_id: roundId } = await _supabase.openRound();
         if (shop !== currentShopId) return;
@@ -3245,7 +3254,6 @@
       } finally {
         button.innerHTML = label;
         button.disabled = false;
-        renderTableRoundControls();
         void fetchAdminDashboard();
       }
     }
@@ -3257,7 +3265,6 @@
       if (btn.disabled) return;
       btn.disabled = retry.disabled = true;
       btn.textContent = 'กำลังปิดรับและกันวงเงิน…';
-      renderTableRoundControls();
       const onRetry = Boolean(roundId);
       const viewRequest = coverageViewRequest;
       if (onRetry) document.getElementById('coverageMessage').textContent = 'กำลังตรวจและกันวงเงินของรอบเดิม…';
@@ -3280,7 +3287,6 @@
       } finally {
         btn.disabled = retry.disabled = false;
         btn.innerHTML = '<i class="fa-solid fa-pause"></i> 2. ปิดรับแทง';
-        renderTableRoundControls();
         void fetchAdminDashboard();
       }
     }
