@@ -160,6 +160,7 @@
     <div style="background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 16px; padding: 20px; width: 100%; max-width: 400px; position: relative; max-height: 90vh; overflow-y: auto;">
       <h3 style="margin-top: 0; color: var(--blue-main); border-bottom: 1px solid var(--card-border); padding-bottom: 10px;">แจ้งทำรายการ ฝาก/ถอน</h3>
       
+      <p id="demoWalletNotice" hidden>โหมดสาธิต · กรุณาใช้ข้อมูลตัวอย่าง ระบบจะไม่ส่งคำขอฝากหรือถอน</p>
       <div style="margin-bottom: 15px;">
         <label style="display: block; color: var(--text-muted); font-size: 0.9rem; margin-bottom: 5px;">ประเภทรายการ</label>
         <select id="selTransactionType" style="width: 100%; box-sizing: border-box; background: #0f111a; border: 1px solid var(--card-border); color: white; padding: 12px; border-radius: 8px; font-family: 'Kanit'; font-size: 1rem; outline: none;" onchange="toggleOptions()">
@@ -261,6 +262,8 @@
     </div>
 
     <div class="player-quick-actions">
+      <button id="demoDepositOpen" class="player-entry-action" type="button" onclick="openTopupModal('ฝากเงิน')" hidden>เติมเงิน</button>
+      <button id="demoWithdrawalOpen" class="player-entry-action" type="button" onclick="openTopupModal('ถอนเงิน')" hidden>ถอนเงิน</button>
       <button id="playerShareOpen" class="player-entry-action" type="button" aria-haspopup="dialog" hidden>ชวนเพื่อน</button>
       <a id="playerOaChat" class="player-entry-action player-entry-add" target="_blank" rel="noopener" hidden>แชตกับแอดมิน</a>
     </div>
@@ -645,13 +648,15 @@
       submit.textContent = 'โหมดสาธิต · ส่งยอดไม่ได้';
     }
 
-    function openMcDemo() {
+    function openMcDemo(fromBoard) {
       mcDemo = true;
       mcDemoRoundEnd = Date.now() + 30 * 60000;
       document.getElementById('playerEntry').hidden = true;
       document.getElementById('player-main').hidden = false;
       document.getElementById('mcDemoNotice').hidden = false;
-      document.getElementById('playerWalletAction').hidden = true;
+      for (const id of ['playerWalletAction','demoDepositOpen','demoWithdrawalOpen','liveNav','demoWalletNotice']) {
+        document.getElementById(id).hidden = false;
+      }
       document.getElementById('memberIdDisplay').textContent = 'ตัวอย่าง';
       document.getElementById('tableDisplay').textContent = 'สมาชิกตัวอย่าง';
       document.getElementById('bottomNavMenu').style.display = 'flex';
@@ -662,7 +667,13 @@
         link.search = new URLSearchParams({ shop: currentShopId, tab: 'control' });
         back.href = link.href;
       }
-      back.textContent = 'กลับหน้าควบคุม MC';
+      if (fromBoard) back.href = 'board.html?shop=' + encodeURIComponent(currentShopId);
+      back.textContent = fromBoard ? 'กลับจอทีวี / MC' : 'กลับหน้าควบคุม MC';
+      const cameraLink = document.getElementById('liveWatchLink');
+      cameraLink.href = 'shrimp-cam.html?site=' + encodeURIComponent(currentShopId) + '&cam=0';
+      cameraLink.hidden = false;
+      document.getElementById('liveStatus').textContent = 'กล้องสดของร้าน';
+      void loadPlayerCamera(currentShopId, true);
       back.classList.remove('hidden');
       document.title = 'Player · โหมดสาธิต';
       switchTab('bet');
@@ -681,7 +692,7 @@
 
       currentShopId = urlParams.get('shop') || currentShopId;
       if (urlParams.get('mc_demo') === '1') {
-        openMcDemo();
+        openMcDemo(urlParams.get('mc_demo_from') === 'board');
         return;
       }
       if (urlParams.has('shop_liff_preview')) {
@@ -1231,7 +1242,7 @@
       switchTab('live');
       const link = document.getElementById('liveWatchLink');
       if (link.hidden) return;
-      if (liff.isInClient()) {
+      if (!mcDemo && liff.isInClient()) {
         try {
           liff.openWindow({ url: link.href, external: false });
           return;
@@ -1642,6 +1653,7 @@
     }
 
     function saveDepositDraft(amount) {
+      if (mcDemo) return;
       try {
         if (!amount) localStorage.removeItem(depositDraftKey());
         else localStorage.setItem(depositDraftKey(), JSON.stringify({ amount, receiver: depositReceiver }));
@@ -1661,6 +1673,10 @@
         feedback.textContent = 'โอนแล้วแนบสลิป ยอดจะเข้าหลังแอดมินตรวจ';
       }
       if (remember && transfer) saveDepositDraft(valid ? amount : '');
+      if (mcDemo && transfer) {
+        feedback.hidden = false;
+        feedback.textContent = 'ตัวอย่างการฝาก · หน้าจริงจะแสดงบัญชีและ QR ของร้าน';
+      }
       if (block.hidden) return;
       document.getElementById('depositBankNumber').value = depositReceiver.bank_number;
       document.getElementById('depositReceiverName').textContent = paymentBankName(depositReceiver.bank_code) + ' · ' + depositReceiver.account_name;
@@ -1722,7 +1738,16 @@
       })[error.message] || error.message;
     }
 
-    function openTopupModal() {
+    function openTopupModal(demoType) {
+      if (mcDemo) {
+        if (demoType) document.getElementById('selTransactionType').value = demoType;
+        document.getElementById('btnSubmitTopup').disabled = true;
+        fillPaymentBanks(document.getElementById('withdrawBank'));
+        document.getElementById('topupModal').classList.remove('hidden');
+        toggleOptions();
+        loadWalletRequests();
+        return;
+      }
       if (playMode === 'table') return;
       if (currentUserStatus !== 'Active') { alert("บัญชียังไม่เปิดใช้งาน"); return; }
       const draft = readDepositDraft();
@@ -1744,6 +1769,10 @@
     }, 15000);
 
     async function loadWalletRequests() {
+      if (mcDemo) {
+        document.getElementById('walletRequestsStatus').textContent = 'โหมดสาธิตไม่มีรายการเงินจริง';
+        return;
+      }
       const button = document.getElementById('refreshWalletRequests');
       if (button.disabled) return;
       const list = document.getElementById('walletRequests');
@@ -1902,6 +1931,7 @@
     }
 
     async function submitTopupRequest() {
+      if (mcDemo) return;
       const type = document.getElementById('selTransactionType').value;
       const amount = document.getElementById('txtTopupAmount').value;
       const method = type !== 'ฝากเงิน' ? 'โอนเงิน' : document.getElementById('selTopupMethod').value;

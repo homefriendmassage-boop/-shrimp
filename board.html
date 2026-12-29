@@ -152,7 +152,7 @@
     .summary-total { font-size:clamp(1.3rem,2.5vw,2.2rem); }
     .last-result-weight { font-size:clamp(1.3rem,2.2vw,2rem); }
     .board-tools { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:16px; color:var(--text-muted); }
-    .board-tools button, #boardReturnToResults { background:#252e42; border:1px solid #465472; color:white; padding:8px 12px; border-radius:8px; font:inherit; cursor:pointer; }
+    .board-tools button, .board-tools a, #boardReturnToResults { background:#252e42; border:1px solid #465472; color:white; padding:8px 12px; border-radius:8px; font:inherit; cursor:pointer; }
     .board-tools button[aria-pressed="true"] { background:#244981; border-color:#84b9ff; }
     #boardResultsPanel { grid-column:1 / -1; }
     .board-table-totals { padding:0 14px 14px; display:grid; gap:14px; }
@@ -238,6 +238,7 @@
       <button type="button" id="boardHistoryButton" aria-controls="boardResultsPanel" aria-pressed="false">สรุปผลแต่ละรอบ</button>
       <button type="button" id="boardViewToggle" aria-controls="boardTablesPanel" aria-pressed="false">ทวนยอดรายโต๊ะ</button>
       <button type="button" id="boardFullscreen">เต็มจอ</button>
+      <a id="boardPlayerDemo" style="text-decoration:none">Player · โหมดสาธิต</a>
       <span id="boardConnection" role="status">กำลังเชื่อมต่อ</span>
       <button type="button" id="boardLock">ล็อกจอ</button>
     </div>
@@ -358,6 +359,9 @@
 
   <script>
     const boardShop = new URLSearchParams(location.search).get('shop') || 'SHOP_000';
+    const boardPlayerDemo = new URL('index.html', location.href);
+    boardPlayerDemo.search = new URLSearchParams({ shop: boardShop, mc_demo: '1', mc_demo_from: 'board' });
+    document.getElementById('boardPlayerDemo').href = boardPlayerDemo.href;
     const set = (id, text) => { document.getElementById(id).textContent = text; };
     const money = value => '฿' + Number(value).toLocaleString('th-TH');
     let currentRound;
