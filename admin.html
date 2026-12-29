@@ -7,7 +7,7 @@
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=qr-quiet-zone"></script>
   <script src="table-payments-ui.js?v=report-day"></script>
-  <script src="admin-api-client.js?v=shop-live-link"></script>
+  <script src="admin-api-client.js?v=wallet-round-limit"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -534,6 +534,13 @@
              <button class="btn btn-red" style="padding: 8px; font-size: 0.9rem;" onclick="updateUserStatus('Inactive')">ระงับ (Inactive)</button>
           </div>
           
+          <form id="memberWalletLimitForm" class="hidden form-group">
+            <label for="memberWalletLimitInput">วงเงิน Wallet ต่อรอบของสมาชิกนี้</label>
+            <input id="memberWalletLimitInput" class="form-control" type="number" inputmode="numeric"
+              min="100" max="999999900" step="100" placeholder="เว้นว่างเพื่อใช้กติกาปกติของร้าน" disabled>
+            <button class="btn btn-blue" type="submit" disabled>บันทึกวงเงินสมาชิก</button>
+            <p id="memberWalletLimitStatus" role="status"></p>
+          </form>
           <label style="display: block; font-size: 0.9rem; color: var(--text-muted); margin-bottom: 5px;">เปลี่ยนระดับสิทธิ์:</label>
           <div style="display: flex; gap: 10px;">
              <select id="selChangeRole" class="form-control" style="flex: 2; padding: 8px;" onchange="checkRoleChange()">
@@ -1237,6 +1244,8 @@
         currentOpId = user.uid;
         currentAdminName = user.display_name || user.member_id || 'พนักงานร้าน';
         currentUserRole = user.role;
+        document.getElementById('memberWalletLimitForm').classList.toggle('hidden',
+          user.member_id !== 'M0000' || !['Admin','Superadmin'].includes(currentUserRole));
         document.getElementById('shopLiveLinkSettings').classList.toggle('hidden',
           user.status !== 'Active' || !['Admin','Superadmin','MC'].includes(currentUserRole));
         
@@ -1649,9 +1658,51 @@
     }
 
     let memberSearchRequest = 0;
+    const memberWalletLimitForm = document.getElementById('memberWalletLimitForm');
+    const memberWalletLimitInput = document.getElementById('memberWalletLimitInput');
+    const memberWalletLimitStatus = document.getElementById('memberWalletLimitStatus');
+    const memberWalletLimitSave = memberWalletLimitForm.querySelector('[type="submit"]');
+
+    async function loadMemberWalletLimit(uid, version) {
+      if (memberWalletLimitForm.classList.contains('hidden')) return;
+      memberWalletLimitStatus.textContent = 'กำลังโหลดวงเงิน…';
+      try {
+        const result = await _supabase.readMemberWalletLimit(uid);
+        if (version !== memberSearchRequest) return;
+        memberWalletLimitInput.value = result.wallet_round_limit ?? '';
+        memberWalletLimitStatus.textContent = '';
+        memberWalletLimitInput.disabled = memberWalletLimitSave.disabled = false;
+      } catch {
+        if (version === memberSearchRequest) memberWalletLimitStatus.textContent = 'โหลดวงเงินไม่ได้ กรุณาค้นหาสมาชิกอีกครั้ง';
+      }
+    }
+
+    memberWalletLimitForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const uid = selectedUserIdForManage;
+      if (!uid || memberWalletLimitSave.disabled) return;
+      const version = memberSearchRequest;
+      const limit = memberWalletLimitInput.value === '' ? null : memberWalletLimitInput.valueAsNumber;
+      memberWalletLimitInput.disabled = memberWalletLimitSave.disabled = true;
+      memberWalletLimitStatus.textContent = 'กำลังบันทึก…';
+      try {
+        const result = await _supabase.saveMemberWalletLimit(uid, limit);
+        if (version !== memberSearchRequest) return;
+        memberWalletLimitInput.value = result.wallet_round_limit ?? '';
+        memberWalletLimitStatus.textContent = limit === null ? 'ใช้กติกาปกติของร้านแล้ว' : 'บันทึกวงเงินสมาชิกแล้ว';
+      } catch {
+        if (version === memberSearchRequest) memberWalletLimitStatus.textContent = 'บันทึกไม่สำเร็จ กรุณาตรวจยอดเป็นจำนวนเต็มร้อย';
+      } finally {
+        if (version === memberSearchRequest) memberWalletLimitInput.disabled = memberWalletLimitSave.disabled = false;
+      }
+    });
+
     function clearManagedUser() {
         memberSearchRequest++;
         selectedUserIdForManage = '';
+        memberWalletLimitInput.value = '';
+        memberWalletLimitInput.disabled = memberWalletLimitSave.disabled = true;
+        memberWalletLimitStatus.textContent = '';
         document.getElementById('userInfoContainer').style.display = 'none';
     }
 
@@ -1670,7 +1721,8 @@
             if (matches.length > 1) return alert('พบรหัสซ้ำ กรุณาค้นหาด้วย LINE User ID');
             const [u] = matches;
             if(u) { 
-                selectedUserIdForManage = u.uid; 
+                selectedUserIdForManage = u.uid;
+                void loadMemberWalletLimit(u.uid, request);
                 const picture = document.getElementById('uManagePic');
                 picture.hidden = !u.profile_pic;
                 picture.onerror = () => { picture.hidden = true; };

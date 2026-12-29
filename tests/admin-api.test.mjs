@@ -53,7 +53,8 @@ test('browser and notifications use the same shop member codes and accept old re
 test('a member found by shop member code can be saved as Admin using their stored LINE UID', async () => {
   const elements = new Map();
   const document = { getElementById(id) {
-    if (!elements.has(id)) elements.set(id, { style: {} });
+    if (!elements.has(id)) elements.set(id, { style: {}, addEventListener() {},
+      querySelector: () => ({}), classList: { contains: () => true } });
     return elements.get(id);
   } };
   const uid = 'U' + 'a'.repeat(32);
@@ -1222,4 +1223,40 @@ test('MC saves a canonical YouTube link scoped to the active shop and viewers us
   assert.equal(result.manual_live, true);
   assert.equal(result.live_status, 'online');
   assert.deepEqual(calls, ['eMVa7i1unQY']);
+});
+
+test('only a shop owner can set or clear an individual Wallet round limit', async () => {
+  const writes = [];
+  const handler = makeHandler({
+    env: name => ({ LINE_CHANNEL_ID_ADMIN: 'channel', SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only' })[name],
+    fetcher: async () => Response.json({ sub: 'verified-user', aud: 'channel', exp: Date.now() / 1000 + 60 }),
+    createDb: () => ({
+      from(table) {
+        const filters = {};
+        let update;
+        return {
+          update(values) { update = values; return this; },
+          select() { return this; },
+          eq(key, value) { filters[key] = value; return this; },
+          async maybeSingle() {
+            if (table === 'shops') return { data: { status: 'active' } };
+            if (filters.uid === 'verified-user') return { data: {
+              role: 'Admin', status: 'Active', member_id: filters.shop_id === 'SHOP_005' ? 'M0000' : 'M0001',
+            } };
+            if (update) writes.push({ filters, update });
+            return { data: { wallet_round_limit: update?.wallet_round_limit ?? null } };
+          },
+        };
+      },
+    }),
+  });
+  const payload = { action: 'staff_member_wallet_limit', operation: 'save', member_uid: 'member-a', wallet_round_limit: 1000 };
+  assert.equal((await handler(request({ ...payload, shop_id: 'SHOP_001' }))).status, 403);
+  assert.equal((await handler(request({ ...payload, shop_id: 'SHOP_005', wallet_round_limit: 150 }))).status, 400);
+  assert.equal((await handler(request({ ...payload, shop_id: 'SHOP_005' }))).status, 200);
+  assert.equal((await handler(request({ ...payload, shop_id: 'SHOP_005', wallet_round_limit: null }))).status, 200);
+  assert.deepEqual(writes, [1000, null].map(value => ({
+    filters: { shop_id: 'SHOP_005', uid: 'member-a' }, update: { wallet_round_limit: value },
+  })));
 });

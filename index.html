@@ -1413,6 +1413,13 @@
         BET_INVALID: 'กรุณาตรวจสอบข้อมูลและยอดที่กรอก',
         BET_WHOLE_HUNDREDS: 'ยอดแทงต้องเป็นจำนวนเต็มร้อย เช่น 100, 200 หรือ 1,100 บาท',
       };
+      if (['BET_SIDE_BALANCE_LIMIT','BET_MEMBER_ROUND_LIMIT'].includes(error.message)) {
+        const remaining = Number(error.details?.remaining ?? 0);
+        const reason = error.message === 'BET_SIDE_BALANCE_LIMIT' ? 'วงเงินฝั่งที่เปิดรับตามยอดรวมรอบ'
+          : 'วงเงิน Wallet ของคุณต่อรอบ';
+        const playable = Math.floor(remaining / 100) * 100;
+        return reason + ' · ' + (playable > 0 ? 'ลงเพิ่มได้ไม่เกิน ฿' + playable.toLocaleString('th-TH') : 'ลง Wallet เพิ่มไม่ได้ในขณะนี้');
+      }
       if (error.message === 'BET_MINIMUM') return 'ยอดแทงขั้นต่ำ 100 บาท';
       if (error.message === 'BET_LIMIT') return 'ยอดต้องอยู่ระหว่าง ฿' + error.details.min + ' ถึง ฿' + error.details.max;
       return messages[error.message] || 'ยังยืนยันผลรายการไม่ได้ กรุณาตรวจประวัติหรือลองอีกครั้ง';

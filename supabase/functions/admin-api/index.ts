@@ -805,7 +805,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         if (!camera.data) fail('SHOP_CAMERA_NOT_CONFIGURED', 404);
         return reply({ ok: true, shop_name: shop.data.shop_name || shopId, ...await resolveCamera(camera.data) });
       }
-      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'wallet_notice_open', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'wallet_payout_outbox', 'staff_shop_live_link', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_history', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open','round_set_bet_pause', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
+      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'wallet_notice_open', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'wallet_payout_outbox', 'staff_shop_live_link', 'staff_member_wallet_limit', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_history', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open','round_set_bet_pause', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
       if (!['platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
       const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
       const teamInvite = input.action === 'promoter_team_invite';
@@ -1551,7 +1551,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             : await db.rpc('place_guest_cash_table_bet', { ...params, p_table: table, p_day: input.table_day, p_staff: false, p_generation: generation });
           if (['BET_INVALID','BET_MINIMUM','BET_WHOLE_HUNDREDS','PLAN_TABLES_REQUIRED'].includes(result.error?.message)) fail(result.error.message, 409);
           if (result.error) fail('BET_UNAVAILABLE', 500);
-          if (result.data?.code === 'BET_LIMIT') return reply({ ok: false, ...result.data }, 409);
+          if (['BET_LIMIT','BET_SIDE_BALANCE_LIMIT','BET_MEMBER_ROUND_LIMIT'].includes(result.data?.code)) return reply({ ok: false, ...result.data }, 409);
           if (result.data?.code !== 'PLACED') fail(result.data?.code || 'BET_UNAVAILABLE', 409);
           return reply({ ok: true, bet_id: result.data.bet_id });
         }
@@ -1655,6 +1655,26 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       }
       if (staff.data.role === 'Cashier' && !['access','query','table_qr','table_guest_manage','table_cash_payment','table_cash_history','table_cash_bet','table_correct_bet','round_open','round_close_with_coverage','round_finalize','table_round_summary','coverage_read','coverage_reserve','coverage_report','banker_payout','daily_staff_round_report','table_cash_report','daily_referral_commission'].includes(input.action)) {
         fail('ADMIN_REQUIRED', 403);
+      }
+      if (input.action === 'staff_member_wallet_limit') {
+        if (staff.data.member_id !== 'M0000' || !['Admin','Superadmin'].includes(staff.data.role)) {
+          fail('OWNER_REQUIRED', 403);
+        }
+        if (typeof input.member_uid !== 'string' || !input.member_uid || input.member_uid.length > 128 ||
+            !['read','save'].includes(input.operation)) fail('INVALID_MEMBER_WALLET_LIMIT', 400);
+        let query = db.from('users');
+        if (input.operation === 'save') {
+          const limit = input.wallet_round_limit;
+          if (limit !== null && (!Number.isInteger(limit) || limit < 100 || limit > 999999900 || limit % 100 !== 0)) {
+            fail('INVALID_MEMBER_WALLET_LIMIT', 400);
+          }
+          query = query.update({ wallet_round_limit: limit });
+        }
+        const member = await query.select('wallet_round_limit').eq('shop_id', shopId)
+          .eq('uid', input.member_uid).maybeSingle();
+        if (member.error) fail('MEMBER_WALLET_LIMIT_UNAVAILABLE', 500);
+        if (!member.data) fail('MEMBER_NOT_FOUND', 404);
+        return reply({ ok: true, wallet_round_limit: member.data.wallet_round_limit });
       }
       if (input.action === 'staff_shop_live_link') {
         if (!['Admin','Superadmin','MC'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
