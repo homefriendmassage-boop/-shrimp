@@ -82,6 +82,8 @@ function createAdminApiClient(config, getShopId) {
     staffRoundReport: day => call({ action: 'daily_staff_round_report', day }),
     coverageReport: day => call({ action: 'coverage_report', day }),
     bankerPayout: details => call({ action: 'banker_payout', ...details }),
+    readShopLiveLink: () => call({ action: 'staff_shop_live_link', operation: 'read' }),
+    saveShopLiveLink: liveUrl => call({ action: 'staff_shop_live_link', operation: 'save', live_url: liveUrl }),
     setRoundBetPause: details => call({ action: 'round_set_bet_pause', ...details }),
     openRound: () => call({ action: 'round_open' }),
     finalizeRound: (roundId, weight) => call({ action: 'round_finalize', round_id: roundId, weight }),

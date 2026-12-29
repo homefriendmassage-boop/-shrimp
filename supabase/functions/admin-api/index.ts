@@ -27,6 +27,19 @@ const identity = { users: ['uid', 'member_id'], tables: ['table_no'], rounds: ['
 const fail = (code, status = 400) => { throw Object.assign(new Error(code), { status }); };
 const includes = (words, key) => words.split(' ').includes(key);
 const primitive = value => typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) || typeof value === 'boolean';
+function youtubeLiveVideoId(value) {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+    const id = url.hostname === 'youtu.be' ? /^\/([\w-]+)\/?$/.exec(url.pathname)?.[1]
+      : ['youtube.com','www.youtube.com','m.youtube.com'].includes(url.hostname)
+        ? url.pathname === '/watch' ? url.searchParams.get('v') : /^\/live\/([\w-]+)\/?$/.exec(url.pathname)?.[1]
+        : null;
+    return /^[A-Za-z0-9_-]{11}$/.test(id ?? '') ? id : null;
+  } catch { return null; }
+}
+
 function requireHundredBahtBet(value) {
   const amount = Number(value);
   if (amount < 100) fail('BET_MINIMUM', 400);
@@ -610,7 +623,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         const { items } = await response.json();
         if (!Array.isArray(items)) return 'unknown';
         const video = items[0];
-        if (!video || video.snippet?.channelId !== camera.channel_id ||
+        if (!video || (camera.channel_id && video.snippet?.channelId !== camera.channel_id) ||
             video.liveStreamingDetails?.actualEndTime || video.snippet?.liveBroadcastContent !== 'live') return 'offline';
         return video.status?.embeddable === true ? 'online' : 'unavailable';
       } catch { return 'unknown'; }
@@ -778,16 +791,26 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       if (input.action === 'public_shop_camera') {
         if (!/^SHOP_[0-9]{3,24}$/.test(shopId)) fail('SHOP_INVALID');
         const db = database();
-        const shop = await db.from('shops').select('shop_name,status').eq('shop_id', shopId).maybeSingle();
+        const shop = await db.from('shops').select('shop_name,status,live_enabled').eq('shop_id', shopId).maybeSingle();
         if (shop.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
         if (!shop.data || String(shop.data.status).toLowerCase() !== 'active') fail('SHOP_NOT_AVAILABLE', 404);
-        const camera = await db.from('shop_camera_settings').select('camera_name,channel_id,live_video_id')
-          .eq('shop_id', shopId).maybeSingle();
-        if (camera.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
+        const [camera, link] = await Promise.all([
+          db.from('shop_camera_settings').select('camera_name,channel_id,live_video_id')
+            .eq('shop_id', shopId).maybeSingle(),
+          db.from('shop_live_links').select('live_url').eq('shop_id', shopId).maybeSingle(),
+        ]);
+        if (camera.error || link.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
+        const videoId = shop.data.live_enabled === true ? youtubeLiveVideoId(link.data?.live_url) : null;
+        if (videoId) {
+          const direct = { camera_name: camera.data?.camera_name || 'กล้องถ่ายทอดสด',
+            channel_id: null, live_video_id: videoId };
+          return reply({ ok: true, shop_name: shop.data.shop_name || shopId, camera: direct,
+            live_status: await cameraStatus(direct), automatic_live: false, manual_live: true });
+        }
         if (!camera.data) fail('SHOP_CAMERA_NOT_CONFIGURED', 404);
         return reply({ ok: true, shop_name: shop.data.shop_name || shopId, ...await resolveCamera(camera.data) });
       }
-      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'wallet_notice_open', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'wallet_payout_outbox', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_history', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open','round_set_bet_pause', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
+      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'wallet_notice_open', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'wallet_payout_outbox', 'staff_shop_live_link', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_history', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open','round_set_bet_pause', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
       if (!['platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
       const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
       const teamInvite = input.action === 'promoter_team_invite';
@@ -1626,10 +1649,10 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       }
       if (staff.error) fail('DATABASE_ERROR', 500);
       if (!staff.data || staff.data.status !== 'Active' || !['Admin', 'Superadmin', 'Operator', 'Cashier', 'MC'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
-      const shop = await db.from('shops').select('shop_id,status,partner_group_id,partner_group_name').eq('shop_id', shopId).maybeSingle();
+      const shop = await db.from('shops').select('shop_id,status,partner_group_id,partner_group_name,live_enabled').eq('shop_id', shopId).maybeSingle();
       if (shop.error) fail('DATABASE_ERROR', 500);
       if (!shop.data || String(shop.data.status).toLowerCase() !== 'active') fail('SHOP_NOT_AVAILABLE', 403);
-      if (staff.data.role === 'MC' && !['access','query','round_finalize','table_cash_bet','table_correct_bet','round_open','round_set_bet_pause','round_close_with_coverage'].includes(input.action)) {
+      if (staff.data.role === 'MC' && !['access','query','round_finalize','table_cash_bet','table_correct_bet','staff_shop_live_link','round_open','round_set_bet_pause','round_close_with_coverage'].includes(input.action)) {
         fail('ADMIN_REQUIRED', 403);
       }
       if (staff.data.role === 'Operator' && !['access','query','table_qr','table_guest_manage','table_cash_payment','table_cash_history','table_cash_bet','table_correct_bet'].includes(input.action)) {
@@ -1637,6 +1660,22 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       }
       if (staff.data.role === 'Cashier' && !['access','query','table_qr','table_guest_manage','table_cash_payment','table_cash_history','table_cash_bet','table_correct_bet','round_open','round_close_with_coverage','round_finalize','table_round_summary','coverage_read','coverage_reserve','coverage_report','banker_payout','daily_staff_round_report','table_cash_report','daily_referral_commission'].includes(input.action)) {
         fail('ADMIN_REQUIRED', 403);
+      }
+      if (input.action === 'staff_shop_live_link') {
+        if (!['Admin','Superadmin','MC'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
+        if (input.operation === 'read') {
+          const link = await db.from('shop_live_links').select('live_url').eq('shop_id', shopId).maybeSingle();
+          if (link.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
+          return reply({ ok: true, live_url: link.data?.live_url ?? '', live_enabled: shop.data.live_enabled === true });
+        }
+        if (input.operation !== 'save' || typeof input.live_url !== 'string') fail('LIVE_URL_INVALID', 400);
+        const value = input.live_url.trim();
+        const id = value ? youtubeLiveVideoId(value) : null;
+        if (value && !id) fail('LIVE_URL_INVALID', 400);
+        const liveUrl = id ? 'https://www.youtube.com/live/' + id : null;
+        const saved = await db.from('shop_live_links').upsert({ shop_id: shopId, live_url: liveUrl });
+        if (saved.error) fail('SHOP_CAMERA_UNAVAILABLE', 500);
+        return reply({ ok: true, live_url: liveUrl ?? '', live_enabled: shop.data.live_enabled === true });
       }
       if (input.action === 'wallet_notice_open') {
         if (!['Admin', 'Superadmin'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);

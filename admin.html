@@ -7,7 +7,7 @@
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=qr-quiet-zone"></script>
   <script src="table-payments-ui.js?v=report-day"></script>
-  <script src="admin-api-client.js?v=wallet-payout-proof"></script>
+  <script src="admin-api-client.js?v=shop-live-link"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -456,6 +456,16 @@
           <button type="button" class="btn btn-red" data-side="คี่" onclick="setRoundSidePause(this.dataset.side)" disabled>พักรับคี่</button>
         </div>
         <p id="roundSidePauseStatus" role="status" class="hidden" style="color:var(--text-muted);margin:8px 0"></p>
+        <details id="shopLiveLinkSettings" class="hidden" style="margin:12px 0">
+          <summary>ลิงก์ไลฟ์ YouTube ของร้าน</summary>
+          <form id="shopLiveLinkForm" style="margin-top:8px">
+            <label for="shopLiveLinkInput">ลิงก์จากปุ่มแชร์ใน YouTube</label>
+            <input id="shopLiveLinkInput" type="url" class="form-control" placeholder="https://youtube.com/live/…" maxlength="2048">
+            <p style="color:var(--text-muted)">ล้างช่องแล้วบันทึกเพื่อกลับไปค้นหาจาก Channel ID ของร้าน</p>
+            <button type="submit" class="btn btn-blue" disabled>บันทึกลิงก์ไลฟ์</button>
+            <p id="shopLiveLinkStatus" role="status"></p>
+          </form>
+        </details>
         <p id="roundNoticeStatus" role="status" style="color:var(--text-muted);margin:8px 0"></p>
         
         <div id="resolverStatusMsg" style="display: none; background: rgba(139, 92, 246, 0.2); border: 1px solid #8b5cf6; padding: 10px; border-radius: 8px; text-align: center; color: #8b5cf6; font-size: 0.9rem; margin-bottom: 15px;">
@@ -1227,6 +1237,8 @@
         currentOpId = user.uid;
         currentAdminName = user.display_name || user.member_id || 'พนักงานร้าน';
         currentUserRole = user.role;
+        document.getElementById('shopLiveLinkSettings').classList.toggle('hidden',
+          user.status !== 'Active' || !['Admin','Superadmin','MC'].includes(currentUserRole));
         
         if (!user || user.status !== 'Active' || !['Admin', 'Superadmin', 'Operator', 'Cashier', 'MC'].includes(currentUserRole)) {
           document.getElementById('adminTabs').style.display = 'none';
@@ -1733,6 +1745,48 @@
     // ==========================================
     // คิวรอดำเนินการ 
     // ==========================================
+    const shopLiveLinkSettings = document.getElementById('shopLiveLinkSettings');
+    const shopLiveLinkForm = document.getElementById('shopLiveLinkForm');
+    const shopLiveLinkInput = document.getElementById('shopLiveLinkInput');
+    const shopLiveLinkStatus = document.getElementById('shopLiveLinkStatus');
+    const shopLiveLinkSave = shopLiveLinkForm.querySelector('[type="submit"]');
+
+    shopLiveLinkSettings.addEventListener('toggle', async () => {
+      if (!shopLiveLinkSettings.open) return;
+      const shop = currentShopId;
+      shopLiveLinkInput.disabled = shopLiveLinkSave.disabled = true;
+      shopLiveLinkStatus.textContent = 'กำลังโหลดลิงก์…';
+      try {
+        const result = await _supabase.readShopLiveLink();
+        if (shop !== currentShopId) return;
+        shopLiveLinkInput.value = result.live_url;
+        shopLiveLinkStatus.textContent = result.live_enabled ? '' : 'ร้านยังปิดสิทธิ์ดูไลฟ์อยู่';
+        shopLiveLinkInput.disabled = shopLiveLinkSave.disabled = false;
+      } catch {
+        if (shop === currentShopId) shopLiveLinkStatus.textContent = 'โหลดลิงก์ไม่ได้ ลองปิดแล้วเปิดหัวข้อนี้อีกครั้ง';
+      }
+    });
+
+    shopLiveLinkForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (shopLiveLinkSave.disabled) return;
+      const shop = currentShopId;
+      shopLiveLinkInput.disabled = shopLiveLinkSave.disabled = true;
+      shopLiveLinkStatus.textContent = 'กำลังบันทึก…';
+      try {
+        const result = await _supabase.saveShopLiveLink(shopLiveLinkInput.value.trim());
+        if (shop !== currentShopId) return;
+        shopLiveLinkInput.value = result.live_url;
+        shopLiveLinkStatus.textContent = (result.live_url ? 'บันทึกลิงก์แล้ว' : 'ล้างลิงก์แล้ว') +
+          (result.live_enabled ? '' : ' · ร้านยังปิดสิทธิ์ดูไลฟ์อยู่');
+      } catch (error) {
+        if (shop === currentShopId) shopLiveLinkStatus.textContent = error.message === 'LIVE_URL_INVALID'
+          ? 'กรุณาวางลิงก์ดูวิดีโอจากปุ่มแชร์ใน YouTube' : 'บันทึกลิงก์ไม่ได้ กรุณาลองอีกครั้ง';
+      } finally {
+        if (shop === currentShopId) shopLiveLinkInput.disabled = shopLiveLinkSave.disabled = false;
+      }
+    });
+
     const manualDeposits = document.getElementById('shopManualDeposits');
     const manualAccountName = document.getElementById('shopManualAccountName');
     function renderManualDepositSettings() {

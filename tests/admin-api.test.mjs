@@ -1165,3 +1165,58 @@ test('wallet payout requires a slip and retries LINE delivery with the same key'
   assert.deepEqual(pushes[1].messages.map(message => message.type), ['flex', 'image']);
   assert.match(pushes[1].messages[0].contents.body.contents[1].text, /500/);
 });
+
+test('MC saves a canonical YouTube link scoped to the active shop and viewers use it directly', async () => {
+  const links = { SHOP_005: 'https://www.youtube.com/live/3QIGCqAwm0k' };
+  const calls = [];
+  const handler = makeHandler({
+    env: name => ({ LINE_CHANNEL_ID_ADMIN: 'channel', SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only', YOUTUBE_DATA_API_KEY: 'test-key' })[name],
+    async fetcher(url) {
+      const target = new URL(url);
+      if (target.hostname === 'api.line.me') {
+        return Response.json({ sub: 'verified-user', aud: 'channel', exp: Date.now() / 1000 + 60 });
+      }
+      assert.equal(target.pathname, '/youtube/v3/videos');
+      calls.push(target.searchParams.get('id'));
+      return Response.json({ items: [{ snippet: { liveBroadcastContent: 'live' }, status: { embeddable: true } }] });
+    },
+    createDb: () => ({
+      async rpc(name, args) {
+        assert.equal(name, 'resolve_shop_staff_line');
+        return { data: args.p_admin_uid };
+      },
+      from(table) {
+        const filters = {};
+        return {
+          select() { return this; },
+          eq(key, value) { filters[key] = value; return this; },
+          async maybeSingle() {
+            const shop = filters.shop_id;
+            if (table === 'shops') return { data: { status: 'active', live_enabled: true } };
+            if (table === 'users') return { data: { role: shop === 'SHOP_005' ? 'MC' : 'Operator', status: 'Active' } };
+            if (table === 'shop_live_links') return { data: links[shop] ? { live_url: links[shop] } : null };
+            assert.equal(table, 'shop_camera_settings');
+            return { data: null };
+          },
+          async upsert(row) {
+            assert.equal(table, 'shop_live_links');
+            links[row.shop_id] = row.live_url;
+            return {};
+          },
+        };
+      },
+    }),
+  });
+  const save = { shop_id: 'SHOP_005', target_shop_id: 'SHOP_001', action: 'staff_shop_live_link', operation: 'save' };
+  assert.equal((await handler(request({ ...save, shop_id: 'SHOP_001', live_url: 'https://youtu.be/eMVa7i1unQY' }))).status, 403);
+  assert.equal((await handler(request({ ...save, live_url: 'https://youtube.com.example/live/eMVa7i1unQY' }))).status, 400);
+  assert.equal((await handler(request({ ...save, live_url: 'https://youtu.be/eMVa7i1unQY?si=test' }))).status, 200);
+  assert.deepEqual(links, { SHOP_005: 'https://www.youtube.com/live/eMVa7i1unQY' });
+  const camera = await handler(request({ action: 'public_shop_camera', shop_id: 'SHOP_005' }));
+  const result = await camera.json();
+  assert.equal(result.camera.live_video_id, 'eMVa7i1unQY');
+  assert.equal(result.manual_live, true);
+  assert.equal(result.live_status, 'online');
+  assert.deepEqual(calls, ['eMVa7i1unQY']);
+});
