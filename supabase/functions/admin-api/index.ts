@@ -1812,7 +1812,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         const { operation, request_id, bet_id, table_no, round_id, reason, side, amount, expected_side, expected_amount } = input;
         if (!['Admin','Superadmin','Cashier','MC'].includes(staff.data.role) &&
             !(staff.data.role === 'Operator' && ['add','move'].includes(operation))) fail('ADMIN_REQUIRED', 403);
-        if (staff.data.role === 'MC' && !['move','remove'].includes(operation)) fail('ADMIN_REQUIRED', 403);
+        if (staff.data.role === 'MC' && !['add','move','remove'].includes(operation)) fail('ADMIN_REQUIRED', 403);
         const validSide = value => ['คู่','คี่'].includes(value);
         const validAmount = value => typeof value === 'string' && /^\d{1,9}(?:\.\d{1,2})?$/.test(value);
         if (!['add','edit','move','remove'].includes(operation) || !shopInviteIdPattern.test(request_id) ||

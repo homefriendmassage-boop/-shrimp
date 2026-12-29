@@ -3781,8 +3781,9 @@
     let correctionRetry = null;
     const canCorrectCashBets = () => ['Admin','Superadmin','Cashier'].includes(currentUserRole);
     const canOperatorCorrectTable = () => currentUserRole === 'Operator' && tableRound?.sidePauseAvailable;
-    const canCorrectTableRound = () => canCorrectCashBets() && tableRound && !tableRound.locked &&
+    const isTableRoundOpenForCorrections = () => tableRound && !tableRound.locked &&
       !isRoundOpen && ['Open','Closed'].includes(tableRound.status);
+    const canCorrectTableRound = () => canCorrectCashBets() && isTableRoundOpenForCorrections();
     const tableBetErrors = {
       BET_SIDE_REQUIRED: 'กรุณากดเลือก คู่ หรือ คี่ ก่อนบันทึก',
       ROUND_CLOSED: 'รอบนี้ปิดรับแล้ว',
@@ -4573,6 +4574,11 @@
       document.getElementById('selectedTableEvenTotal').textContent = tableMoney(sideTotals['คู่'] / 100);
       document.getElementById('selectedTableOddTotal').textContent = tableMoney(sideTotals['คี่'] / 100);
       actions.replaceChildren();
+      const canAddAfterClose = isTableRoundOpenForCorrections() &&
+        (canCorrectCashBets() || currentUserRole === 'MC' || canOperatorCorrectTable());
+      if (!desk.is_hidden && desk.cash_limit != null && !priorDebt && canAddAfterClose) {
+        actions.append(button('เพิ่มยอดหลังปิดรับ', () => openTableBetForm(desk, 'add'), 'btn-blue'));
+      }
       if (currentUserRole === 'MC') {
         if (physical?.is_open && desk.is_open && !desk.is_hidden && desk.cash_limit != null && isRoundOpen && !priorDebt) {
           actions.append(button('ลงยอดให้โต๊ะ', () => openTableBetForm(desk, 'normal'), 'btn-blue'));
@@ -4591,11 +4597,6 @@
         if (physical?.is_open && desk.is_open && desk.cash_limit != null) {
 
           if (isRoundOpen && !priorDebt) actions.append(button('ลงยอดให้โต๊ะ', () => openTableBetForm(desk, 'normal'), 'btn-blue'));
-        }
-        const canAddAfterClose = canCorrectTableRound() || (canOperatorCorrectTable() && !tableRound.locked &&
-          !isRoundOpen && ['Open','Closed'].includes(tableRound.status));
-        if (desk.cash_limit != null && !priorDebt && canAddAfterClose) {
-          actions.append(button('เพิ่มยอดหลังปิดรับ', () => openTableBetForm(desk, 'add'), 'btn-blue'));
         }
       }
       const settlement = settlementState(desk);
