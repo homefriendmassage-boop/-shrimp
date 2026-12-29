@@ -238,6 +238,7 @@
     </section>
   </div>
   <div class="container" id="player-main" hidden>
+    <p id="mcDemoNotice" class="round-info" hidden>โหมดสาธิต · ใช้ข้อมูลตัวอย่างและส่งยอดจริงไม่ได้</p>
     <div id="oaLink" class="oa-link" hidden></div>
     <div class="header-card">
       <div class="header-box" style="display: flex; align-items: center; gap: 12px; padding: 8px 15px;">
@@ -628,6 +629,47 @@
       }
     }
 
+    let mcDemo = false;
+    let mcDemoRoundEnd = 0;
+
+    function renderMcDemo() {
+      const tab = playMode === 'table' ? '07' : null;
+      renderLiveSnapshot({
+        credit: 1000, table_credit: 0, table_open: true, table_name: 'โต๊ะตัวอย่าง 07',
+        round: { round_id: 'DEMO', status: 'Open', end_time_ms: mcDemoRoundEnd },
+        totals: { even: 4000, odd: 3200, total: 7200, even_count: 4, odd_count: 3 },
+        last_result: { weight: 135, result: 'คี่' }, daily_results: [],
+      }, tab);
+      const submit = document.getElementById('btnSubmitBet');
+      submit.disabled = true;
+      submit.textContent = 'โหมดสาธิต · ส่งยอดไม่ได้';
+    }
+
+    function openMcDemo() {
+      mcDemo = true;
+      mcDemoRoundEnd = Date.now() + 30 * 60000;
+      document.getElementById('playerEntry').hidden = true;
+      document.getElementById('player-main').hidden = false;
+      document.getElementById('mcDemoNotice').hidden = false;
+      document.getElementById('playerWalletAction').hidden = true;
+      document.getElementById('memberIdDisplay').textContent = 'ตัวอย่าง';
+      document.getElementById('tableDisplay').textContent = 'สมาชิกตัวอย่าง';
+      document.getElementById('bottomNavMenu').style.display = 'flex';
+      const back = document.getElementById('switchToAdmin');
+      back.href = 'admin.html?shop=' + encodeURIComponent(currentShopId) + '&tab=control';
+      if (/^\d+-[A-Za-z0-9]+$/.test(APP_CONFIG.LIFF_ID_ADMIN || '')) {
+        const link = new URL('https://liff.line.me/' + APP_CONFIG.LIFF_ID_ADMIN);
+        link.search = new URLSearchParams({ shop: currentShopId, tab: 'control' });
+        back.href = link.href;
+      }
+      back.textContent = 'กลับหน้าควบคุม MC';
+      back.classList.remove('hidden');
+      document.title = 'Player · โหมดสาธิต';
+      switchTab('bet');
+      renderMcDemo();
+      startCountdownTimer();
+    }
+
     async function initializeApp() {
       const urlParams = playerEntryParams();
       const entry = document.getElementById('playerEntry');
@@ -638,6 +680,10 @@
       }
 
       currentShopId = urlParams.get('shop') || currentShopId;
+      if (urlParams.get('mc_demo') === '1') {
+        openMcDemo();
+        return;
+      }
       if (urlParams.has('shop_liff_preview')) {
         await previewShopLiff(urlParams);
         return;
@@ -998,6 +1044,18 @@
     }
 
     function setMode(mode) {
+      if (mcDemo) {
+        playMode = mode;
+        document.getElementById('modeTable').classList.toggle('active', mode === 'table');
+        document.getElementById('modePrivate').classList.toggle('active', mode === 'private');
+        document.getElementById('creditLabel').textContent = mode === 'table' ? 'ยอดโต๊ะตัวอย่าง' : 'Wallet ส่วนตัว';
+        document.getElementById('tableDisplay').textContent = 'สมาชิกตัวอย่าง';
+        selectedBetType = '';
+        document.getElementById('btnEven').classList.remove('selected');
+        document.getElementById('btnOdd').classList.remove('selected');
+        renderMcDemo();
+        return;
+      }
       playMode = mode;
       document.getElementById('creditLabel').textContent = mode === 'table' ? 'ยอดเงินสดของโต๊ะ' : 'Wallet ส่วนตัว';
       document.getElementById('playerWalletAction').hidden = mode === 'table';
@@ -1439,6 +1497,7 @@
     document.getElementById('txtAmount').addEventListener('input', updateBetAmountError);
 
     async function submitBet() {
+      if (mcDemo) return;
       if (betSubmitting) return;
       if (currentUserRole === 'Promoter') { alert('ผู้แนะนำไม่สามารถแทงได้ครับ'); return; }
       if (!isRoundOpen || !displayedRoundId) { alert('ขณะนี้ปิดรับแทงแล้วครับ'); return; }
@@ -1486,6 +1545,10 @@
     }
 
     async function loadHistory() {
+      if (mcDemo) {
+        document.getElementById('historyList').textContent = 'โหมดสาธิตไม่มีประวัติรายการจริง';
+        return;
+      }
       const listDiv = document.getElementById('historyList');
       listDiv.innerHTML = '<div style="text-align:center; padding: 20px;">กำลังโหลด...</div>';
       try {
@@ -1703,7 +1766,8 @@
           const amount = Number(request.amount).toLocaleString('th-TH', { style: 'currency', currency: 'THB' });
           const date = new Date(request.created_at).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok' });
           const cashStatus = request.status === 'Pending' ? 'รอคืน · กำลังดำเนินการ'
-            : request.status === 'Approved' ? (request.payout_delivery_pending ? 'โอนแล้ว · กำลังส่งสลิป' : 'โอนคืนแล้ว') : null;
+            : request.status === 'Approved' ? (request.payout_slip_missing ? 'อนุมัติแล้ว · รอแนบสลิป'
+              : request.payout_delivery_pending ? 'โอนแล้ว · กำลังส่งสลิป' : 'โอนคืนแล้ว') : null;
           row.textContent = request.type + ' ' + amount + ' · ' +
             ((request.type === 'ถอนเงิน' && cashStatus) || labels.get(request.status) || 'ไม่ทราบสถานะ') + ' · ' + date;
           list.appendChild(row);

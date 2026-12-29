@@ -1260,3 +1260,14 @@ test('only a shop owner can set or clear an individual Wallet round limit', asyn
     filters: { shop_id: 'SHOP_005', uid: 'member-a' }, update: { wallet_round_limit: value },
   })));
 });
+
+test('MC receives only shop-scoped aggregate round totals in the table workspace', async () => {
+  const { handler } = setup({ role: 'MC', rpc: async (name, args) => {
+    assert.equal(name, 'read_staff_table_round_totals');
+    assert.deepEqual(args, { p_shop: 'SHOP_005', p_round: 'R-1' });
+    return { data: { even: 4000, odd: 3200 } };
+  } });
+  const response = await handler(request({ action: 'staff_table_round_totals', shop_id: 'SHOP_005', round_id: 'R-1', target_shop_id: 'SHOP_001' }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, totals: { even: 4000, odd: 3200 } });
+});

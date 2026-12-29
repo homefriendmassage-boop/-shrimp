@@ -7,7 +7,7 @@
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=qr-quiet-zone"></script>
   <script src="table-payments-ui.js?v=report-day"></script>
-  <script src="admin-api-client.js?v=wallet-round-limit"></script>
+  <script src="admin-api-client.js?v=table-round-tools"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -426,6 +426,7 @@
       <a id="shopPortalLink" href="shop-create.html" class="btn btn-outline hidden">จัดการร้าน</a>
       <a id="switchToPlayer" class="btn btn-outline hidden">ไปหน้า Player</a>
       <a id="cashBoardLink" class="btn btn-outline hidden">เปิดจอทีวี / MC</a>
+      <a id="mcPlayerDemo" class="btn btn-outline hidden">Player · โหมดสาธิต</a>
     </div>
     <a id="saasAdminLink" href="admin.html?saas=1" class="btn btn-outline hidden no-print" style="display:block;text-align:center;margin-bottom:15px">แอดมิน SaaS · เปิด–ปิดร้าน</a>
     <div id="adminApiError" class="card hidden no-print" role="alert" style="color:var(--yellow-main)"></div>
@@ -643,6 +644,18 @@
             <option value="pending">รอผล</option><option value="receive">ต้องรับเงิน</option>
             <option value="pay">ต้องจ่ายเงิน</option><option value="closed">ปิดรับยอด</option><option value="hidden">โต๊ะที่ซ่อน</option>
           </select></label>
+            </div>
+            <section aria-label="ยอดรับรวมของรอบ">
+              <dl class="table-cash-totals" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+                <div><dt>รับรวมฝั่งคู่</dt><dd id="tableRoundEven">—</dd></div>
+                <div><dt>รับรวมฝั่งคี่</dt><dd id="tableRoundOdd">—</dd></div>
+                <div><dt>ส่วนต่าง</dt><dd id="tableRoundGap">—</dd></div>
+              </dl>
+              <p id="tableRoundTotalsStatus" role="status" hidden></p>
+            </section>
+            <div id="tableRoundButtons" class="btn-group hidden">
+              <button type="button" id="tableOpenRound" class="btn btn-green" onclick="document.getElementById('btnOpenRound').click()">เปิดรอบใหม่</button>
+              <button type="button" id="tableCloseRound" class="btn btn-yellow" onclick="document.getElementById('btnCloseBetting').click()">ปิดรับแทง</button>
             </div>
             <div id="tableListContainer"></div>
           </section>
@@ -1290,6 +1303,9 @@
           
           document.getElementById('tabTables').classList.toggle('hidden', !canOpenTableWorkspace());
           if (currentUserRole === 'MC') {
+            const demoLink = document.getElementById('mcPlayerDemo');
+            demoLink.href = 'index.html?mc_demo=1&shop=' + encodeURIComponent(currentShopId);
+            demoLink.classList.remove('hidden');
             document.body.classList.add('mc-workspace');
             document.getElementById('opProfile').textContent = 'MC';
             document.getElementById('tabControl').textContent = 'ควบคุมรอบชั่งกุ้ง';
@@ -2003,7 +2019,11 @@
              reject.disabled = Boolean(submitting);
              if (r.type === 'ถอนเงิน' && !payoutReady) manage.textContent = 'ระบบส่งสลิปยังไม่พร้อม';
              if (r.payoutRetry) {
-               manage.textContent = 'ส่ง FLEX และสลิปอีกครั้ง';
+               const payoutStatus = document.createElement('small');
+               payoutStatus.style.color = 'var(--yellow-main)';
+               payoutStatus.textContent = r.slip_missing ? 'รอแนบสลิป' : 'แนบสลิปแล้ว · รอส่ง LINE';
+               reference.after(payoutStatus);
+               manage.textContent = r.slip_missing ? 'แนบสลิปและส่ง LINE' : 'ส่ง FLEX และสลิปอีกครั้ง';
                reject.remove();
              }
              manage.addEventListener('click', () => approveQueuedWalletRequest(r, card.dataset.bankDisplay));
@@ -2020,7 +2040,7 @@
 
       const deposit = request.type === 'ฝากเงิน';
       const cashPayout = request.type === 'ถอนเงิน';
-      const needsPayoutSlip = cashPayout && !request.payoutRetry;
+      const needsPayoutSlip = cashPayout && (!request.payoutRetry || request.slip_missing);
       const payoutSlip = document.getElementById('walletPayoutSlip');
       payoutSlip.value = '';
       payoutSlip.required = needsPayoutSlip;
@@ -2040,7 +2060,9 @@
       });
       const noteElement = document.getElementById('walletDecisionNote');
       noteElement.textContent = needsReview ? 'กำลังโหลดข้อมูลสลิป…'
-        : request.payoutRetry ? 'ระบบบันทึกการโอนแล้ว กดส่งข้อความและสลิปอีกครั้งได้เลย'
+        : request.payoutRetry ? (request.slip_missing
+          ? 'รายการถอนอนุมัติแล้ว กรุณาตรวจยอดโอนเดิมและแนบสลิป ระบบจะไม่หัก Wallet ซ้ำ'
+          : 'ระบบบันทึกสลิปแล้ว กดส่งข้อความและสลิปอีกครั้งได้เลย')
         : needsPayoutSlip ? [note, 'โอนเงินแล้วจึงแนบสลิปและกดส่งให้ลูกค้า'].filter(Boolean).join(' · ') : note;
       noteElement.hidden = !needsReview && !note;
       const slipLink = document.getElementById('walletDecisionSlip');
@@ -3017,6 +3039,29 @@
 
     let dashboardRequest = 0;
     let mcReadyRoundId = null;
+    function renderTableRoundControls(round = tableRound) {
+      const allowed = ['Admin','Superadmin','MC','Cashier'].includes(currentUserRole);
+      document.getElementById('tableRoundButtons').classList.toggle('hidden', !allowed);
+      document.getElementById('tableOpenRound').disabled = !allowed ||
+        Boolean(round && round.status !== 'Ended') || document.getElementById('btnOpenRound').disabled;
+      document.getElementById('tableCloseRound').disabled = !allowed ||
+        !round || round.status !== 'Open' || document.getElementById('btnCloseBetting').disabled;
+    }
+
+    function renderTableRoundTotals(totals, failed = false) {
+      const even = Number(totals?.even);
+      const odd = Number(totals?.odd);
+      const available = Number.isFinite(even) && Number.isFinite(odd);
+      const difference = Math.round(even * 100) - Math.round(odd * 100);
+      document.getElementById('tableRoundEven').textContent = available ? tableMoney(even) : '—';
+      document.getElementById('tableRoundOdd').textContent = available ? tableMoney(odd) : '—';
+      document.getElementById('tableRoundGap').textContent = !available ? '—'
+        : (difference === 0 ? 'ยอดเท่ากัน' : (difference > 0 ? 'คู่มากกว่า ' : 'คี่มากกว่า ') + tableMoney(Math.abs(difference) / 100));
+      const status = document.getElementById('tableRoundTotalsStatus');
+      status.hidden = !failed;
+      status.textContent = failed ? 'โหลดยอดรวมของรอบไม่ได้' : '';
+    }
+
     let dashboardReads = 0;
     function pollAdminDashboard() {
       if (!dashboardReads && !document.hidden) void fetchAdminDashboard();
@@ -3076,7 +3121,12 @@
           }
 
           if (currentUserRole === 'MC' && !document.body.classList.contains('table-workspace')) return;
-          const { data: bets } = await _supabase.from('bets').select('*').eq('shop_id', currentShopId).eq('round_id', r.round_id).neq('status', 'Cancelled').order('bet_id', { ascending: false });
+          const inTableWorkspace = document.body.classList.contains('table-workspace');
+          if (inTableWorkspace && tableRound?.id !== r.round_id) renderTableRoundTotals(null);
+          const [{ data: bets }, roundTotals] = await Promise.all([
+            _supabase.from('bets').select('*').eq('shop_id', currentShopId).eq('round_id', r.round_id).neq('status', 'Cancelled').order('bet_id', { ascending: false }),
+            inTableWorkspace ? _supabase.readStaffTableRoundTotals(r.round_id).catch(() => null) : null,
+          ]);
           if (request !== dashboardRequest) return;
           const showingTables = document.body.classList.contains('table-workspace');
           const needsTables = refreshTables || (showingTables && (
@@ -3088,6 +3138,8 @@
           }
           tableRound = { id: r.round_id, sidePauseAvailable: Object.hasOwn(r, 'paused_bet_side'), status: r.status, betsComplete: Array.isArray(bets) && bets.length < 1000,
             locked: r.settlement_weight != null || (bets || []).some(b => ['Win','Lose'].includes(b.status)), bets: (bets || []).filter(b => b.play_mode === 'table') };
+          renderTableRoundControls();
+          if (inTableWorkspace) renderTableRoundTotals(roundTotals?.totals, !roundTotals);
           renderTableGrid();
           if (currentUserRole === 'MC') return;
           if (canCorrectCashBets() && !cashRoundDay.value && !cashRoundListLoading &&
@@ -3115,6 +3167,8 @@
             if (request !== dashboardRequest) return;
           }
           tableRound = null;
+          renderTableRoundControls();
+          renderTableRoundTotals(null);
           mcReadyRoundId = null;
           if (currentUserRole !== 'MC') renderTableGrid();
           document.getElementById('adminRoundId').textContent = 'รอบ -';
@@ -3173,6 +3227,7 @@
       const shop = currentShopId;
       button.disabled = true;
       button.textContent = 'กำลังเปิด...';
+      renderTableRoundControls();
       try {
         const { round_id: roundId } = await _supabase.openRound();
         if (shop !== currentShopId) return;
@@ -3190,6 +3245,7 @@
       } finally {
         button.innerHTML = label;
         button.disabled = false;
+        renderTableRoundControls();
         void fetchAdminDashboard();
       }
     }
@@ -3201,6 +3257,7 @@
       if (btn.disabled) return;
       btn.disabled = retry.disabled = true;
       btn.textContent = 'กำลังปิดรับและกันวงเงิน…';
+      renderTableRoundControls();
       const onRetry = Boolean(roundId);
       const viewRequest = coverageViewRequest;
       if (onRetry) document.getElementById('coverageMessage').textContent = 'กำลังตรวจและกันวงเงินของรอบเดิม…';
@@ -3223,6 +3280,7 @@
       } finally {
         btn.disabled = retry.disabled = false;
         btn.innerHTML = '<i class="fa-solid fa-pause"></i> 2. ปิดรับแทง';
+        renderTableRoundControls();
         void fetchAdminDashboard();
       }
     }

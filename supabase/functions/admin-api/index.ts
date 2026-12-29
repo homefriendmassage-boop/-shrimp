@@ -805,7 +805,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         if (!camera.data) fail('SHOP_CAMERA_NOT_CONFIGURED', 404);
         return reply({ ok: true, shop_name: shop.data.shop_name || shopId, ...await resolveCamera(camera.data) });
       }
-      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'wallet_notice_open', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'wallet_payout_outbox', 'staff_shop_live_link', 'staff_member_wallet_limit', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_history', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open','round_set_bet_pause', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
+      if (!['access', 'query', 'staff_line_link', 'membership_summary', 'wallet_balance_audit', 'wallet_notice_open', 'promoter_team', 'promoter_exit', 'promoter_team_invite', 'promoter_profile', 'player_profile', 'player_state', 'table_guest_scan', 'player_place_bet', 'player_cancel_bet', 'player_bet_history', 'wallet_request', 'wallet_approve_deposit', 'wallet_approve_withdrawal', 'wallet_payout_outbox', 'staff_shop_live_link', 'staff_member_wallet_limit', 'staff_table_round_totals', 'round_finalize_balanced', 'table_bulk_create', 'table_qr', 'table_guest_manage', 'table_cash_payment', 'table_cash_history', 'table_cash_report', 'daily_referral_commission', 'table_cash_bet', 'table_correct_bet', 'round_begin_settlement', 'coverage_read', 'coverage_move', 'coverage_fund', 'coverage_reserve', 'coverage_report', 'banker_payout', 'backer_portal', 'daily_staff_round_report', 'round_open','round_set_bet_pause', 'round_close_with_coverage', 'round_finalize', 'table_round_summary', 'table_send_cash_report', 'platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action)) fail('INVALID_ACTION');
       if (!['platform_branch_request', 'platform_pro_reward', 'platform_issue_shop_invite', 'platform_redeem_shop', 'platform_shop_invite_details', 'platform_issue_admin_invite', 'platform_accept_admin_invite', 'platform_shop_portal', 'platform_shop_control', 'platform_reset_test_finance', 'platform_extend_shop_plan', 'platform_rich_menu', 'platform_save_shop_oa', 'platform_player_liff', 'platform_shop_camera', 'platform_save_notice_recipient', 'platform_capture_notice'].includes(input.action) && !/^[\w-]{1,80}$/.test(shopId)) fail('SHOP_INVALID');
       const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
       const teamInvite = input.action === 'promoter_team_invite';
@@ -1619,6 +1619,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           }));
           const entries = requests.data.map(({ payout_slip_path, payout_notified_at, ...entry }) => ({
             ...entry, payout_delivery_pending: Boolean(payout_slip_path && !payout_notified_at),
+            payout_slip_missing: entry.type === 'ถอนเงิน' && entry.status === 'Approved' && !payout_slip_path && !payout_notified_at,
           }));
           const history = [...entries, ...automatic, ...commission]
             .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at)).slice(0, 10);
@@ -1647,6 +1648,12 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       const shop = await db.from('shops').select('shop_id,status,partner_group_id,partner_group_name,live_enabled').eq('shop_id', shopId).maybeSingle();
       if (shop.error) fail('DATABASE_ERROR', 500);
       if (!shop.data || String(shop.data.status).toLowerCase() !== 'active') fail('SHOP_NOT_AVAILABLE', 403);
+      if (input.action === 'staff_table_round_totals') {
+        if (typeof input.round_id !== 'string' || !input.round_id || input.round_id.length > 100) fail('INVALID_ROUND', 400);
+        const result = await db.rpc('read_staff_table_round_totals', { p_shop: shopId, p_round: input.round_id });
+        if (result.error) fail('ROUND_SUMMARY_UNAVAILABLE', 500);
+        return reply({ ok: true, totals: result.data });
+      }
       if (staff.data.role === 'MC' && !['access','query','round_finalize','table_cash_bet','table_correct_bet','staff_shop_live_link','round_open','round_set_bet_pause','round_close_with_coverage'].includes(input.action)) {
         fail('ADMIN_REQUIRED', 403);
       }
@@ -2107,11 +2114,13 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       }
       if (input.action === 'wallet_payout_outbox') {
         if (!['Admin','Superadmin','Operator'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
-        const rows = await db.from('topup_requests').select('id,shop_id,display_name,member_id,type,amount,method,created_at')
+        const rows = await db.from('topup_requests').select('id,shop_id,display_name,member_id,type,amount,method,created_at,payout_slip_path')
           .eq('shop_id', shopId).eq('type', 'ถอนเงิน').eq('status', 'Approved')
-          .not('payout_slip_path', 'is', null).is('payout_notified_at', null).order('created_at').limit(1000);
+          .is('payout_notified_at', null).order('created_at', { ascending: false }).limit(1000);
         if (rows.error) fail('WALLET_REQUEST_UNAVAILABLE', 500);
-        return reply({ ok: true, requests: rows.data });
+        return reply({ ok: true, requests: (rows.data ?? []).map(({ payout_slip_path, ...row }) => ({
+          ...row, slip_missing: !payout_slip_path,
+        })) });
       }
       if (['wallet_approve_deposit', 'wallet_approve_withdrawal'].includes(input.action)) {
         const id = String(input.request_id ?? '');
@@ -2125,7 +2134,8 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           if (request.data.type === 'ถอนเงิน') {
             let path = null;
             const bucket = db.storage.from('slips-private');
-            if (request.data.status === 'Pending') {
+            if (request.data.status === 'Pending' ||
+                (request.data.status === 'Approved' && !request.data.payout_slip_path)) {
               if (typeof input.slip !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.slip)) {
                 fail('WALLET_PAYOUT_SLIP_REQUIRED', 400);
               }

@@ -82,6 +82,7 @@ function createAdminApiClient(config, getShopId) {
     staffRoundReport: day => call({ action: 'daily_staff_round_report', day }),
     coverageReport: day => call({ action: 'coverage_report', day }),
     bankerPayout: details => call({ action: 'banker_payout', ...details }),
+    readStaffTableRoundTotals: roundId => call({ action: 'staff_table_round_totals', round_id: roundId }),
     readMemberWalletLimit: uid => call({ action: 'staff_member_wallet_limit', operation: 'read', member_uid: uid }),
     saveMemberWalletLimit: (uid, limit) => call({ action: 'staff_member_wallet_limit', operation: 'save',
       member_uid: uid, wallet_round_limit: limit }),
