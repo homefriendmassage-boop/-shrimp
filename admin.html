@@ -6,7 +6,7 @@
   <title>Admin Panel - บ่อตกกุ้ง</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=qr-quiet-zone"></script>
-  <script src="table-payments-ui.js?v=report-day"></script>
+  <script src="table-payments-ui.js?v=qr-test"></script>
   <script src="admin-api-client.js?v=owner-cash-reserve"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
@@ -632,6 +632,7 @@
     <div id="tableContentView" class="hidden no-print">
       <div class="card" id="cardTableManage">
         <div class="card-title" style="color: var(--blue-main);"><i class="fa-solid fa-qrcode"></i> จัดการโต๊ะ & สแกนเข้าเล่น</div>
+        <button id="tablePaymentQrTestOpen" type="button" class="btn btn-outline" hidden>ทดสอบ QR รับชำระ</button>
         <details id="tableSetup">
           <summary>เครื่องมือจัดการโต๊ะและแชร์ร้าน</summary>
         <div class="form-group" style="display: flex; gap: 10px; margin-bottom: 20px;">
@@ -1004,6 +1005,18 @@
 
 
 
+  <dialog id="tablePaymentQrTestDialog" aria-labelledby="tablePaymentQrTestTitle" style="width:min(480px,93vw);max-height:88dvh;background:#171925;color:white;border:1px solid #465472;border-radius:14px">
+    <h3 id="tablePaymentQrTestTitle">ทดสอบ QR รับชำระ</h3>
+    <p>สแกนเพื่อตรวจชื่อผู้รับและยอดในแอปธนาคาร แล้วหยุดก่อนกดยืนยันโอน</p>
+    <form id="tablePaymentQrTestForm">
+      <label for="tablePaymentQrTestAmount">ยอดทดสอบ (บาท)</label>
+      <input id="tablePaymentQrTestAmount" type="number" inputmode="decimal" min="0.01" max="999999999" step="0.01" value="1" class="form-control" required>
+      <button class="btn btn-blue" type="submit">สร้าง QR ทดสอบ</button>
+    </form>
+    <p id="tablePaymentQrTestStatus" role="status"></p>
+    <div id="tablePaymentQrTestImage" hidden></div>
+    <form method="dialog"><button class="btn btn-outline">ปิด</button></form>
+  </dialog>
   <dialog id="tablePaymentDialog" aria-labelledby="tablePaymentTitle" style="width:min(520px,93vw);max-height:88dvh;background:#171925;color:white;border:1px solid #465472;border-radius:14px">
     <h2 id="tablePaymentTitle"></h2>
     <form id="tablePaymentForm">
@@ -1266,6 +1279,7 @@
         currentOpId = user.uid;
         currentAdminName = user.display_name || user.member_id || 'พนักงานร้าน';
         currentUserRole = user.role;
+        document.getElementById('tablePaymentQrTestOpen').hidden = !['Admin','Superadmin','Cashier','Operator'].includes(currentUserRole);
         document.getElementById('memberWalletLimitForm').classList.toggle('hidden',
           user.member_id !== 'M0000' || !['Admin','Superadmin'].includes(currentUserRole));
         document.getElementById('shopLiveLinkSettings').classList.toggle('hidden',
