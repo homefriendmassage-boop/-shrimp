@@ -570,12 +570,13 @@ test('daily report sends only to the configured partner group', async () => {
   const group = 'C' + 'b'.repeat(32);
   const partner = 'C' + 'c'.repeat(32);
   const shop = { status:'active' };
+  const staff = { role:'Admin', status:'Active', member_id:'M0000' };
   const settings = { shop_name:'บ่อทดสอบ', line_oa_token:'shop-token', membership_notice_recipient_uid:owner, admin_group_id:group };
   const sent = [];
   const env = name => ({ LINE_CHANNEL_ID_ADMIN:'admin', SUPABASE_URL:'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY:'secret' })[name];
   const db = {
     from(table) {
-      const row = { users:{ role:'Admin', status:'Active' }, shops:shop, shop_oa_runtime:settings }[table];
+      const row = { users:staff, shops:shop, shop_oa_runtime:settings }[table];
       const query = { select:()=>query, eq:()=>query, maybeSingle:async()=>({ data:row }) };
       return query;
     },
@@ -586,6 +587,13 @@ test('daily report sends only to the configured partner group', async () => {
           accounts: [{ member_id: 'M0001', balance: 5000, role: 'Promoter', status: 'Active',
             movements: [], slips: [] }] } };
       }
+      if (name === 'save_daily_cashier_reserve') {
+        assert.equal(staff.role, 'Admin');
+        assert.equal(args.p_actor, owner);
+        assert.equal(args.p_opening, 10000);
+        return { data:{ code:'SAVED', cashFloat:10000, cashAdded:8000, revision:2 } };
+      }
+      if (name === 'read_daily_cashier_reserve') return { data:{ cashFloat:10000, cashAdded:8000, revision:2 } };
       assert(['daily_group_finance_report','daily_round_coverage_report','daily_cashier_wallet_summary'].includes(name));
       if (name === 'daily_cashier_wallet_summary') return { data:{ available:400, held:600, held_day:600, credited:1000, paid:0, bonus:20 } };
       if (name === 'daily_round_coverage_report') return { data:{ settled_bills:0, total_net_fee:3062,
@@ -604,10 +612,19 @@ test('daily report sends only to the configured partner group', async () => {
   } });
   const send = () => handler(request({ action:'table_send_cash_report',day:'2026-11-13',
     delivery_id:'97b30417-a83c-4825-97da-16132977b4b3',
-    handover:{ cashFloat:10000, cashAdded:8000, cashReturned:0, advanceRepaid:0, countedCash:14960 } }));
+    handover:{ cashFloat:999999, cashAdded:999999, countedCash:999999, reserveRevision:2 } }));
   assert.equal((await send()).status,409);
   shop.partner_group_id = partner;
+  const save = () => handler(request({ action:'coverage_report', day:'2026-11-13',
+    save_cash_reserve:true, cash_float:10000, cash_added:8000, revision:1 }));
+  assert.equal((await save()).status, 200);
+  staff.role = 'Cashier';
+  staff.member_id = 'M0001';
+  assert.equal((await save()).status, 403);
   assert.equal((await (await send()).json()).recipient_type,'partner_group');
+  assert.doesNotMatch(JSON.stringify(sent[0]), /999,999/);
+  staff.role = 'Admin';
+  staff.member_id = 'M0000';
   assert.equal((await handler(request({ action:'wallet_balance_audit', member_id:'M0001' }))).status,200);
   assert.equal((await handler(request({ action:'table_send_cash_report',day:'2026-11-13',
     member_id:'M0001',delivery_id:'97b30417-a83c-4825-97da-16132977b4b3' }))).status,200);

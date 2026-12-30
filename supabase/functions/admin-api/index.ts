@@ -331,24 +331,20 @@ export function dailyFinanceFlex(day, shopName, data, preparedBy) {
   if (h) {
     const cents = value => Math.round(Number(value ?? 0) * 100);
     const expected = closing ? cents(closing.cashFloat) + cents(closing.cashAdded) + cents(h.cash_in)
-      - cents(h.cash_out) - cents(closing.cashReturned) - cents(closing.advanceRepaid) : null;
-    const observed = closing?.countedCash;
-    const send = closing ? Math.max(0, observed == null ? expected : cents(observed)) : 0;
+      - cents(h.cash_out) : null;
+    const send = closing ? Math.max(0, expected) : 0;
     const fee = Math.max(0, cents(coverage.total_net_fee));
     const feeCash = Math.min(fee, send);
     addSection('ยอดส่งเงินสด', [
       ...(closing ? [
-        moneyRow(observed == null ? 'เงินสดที่ควรส่งคืนร้าน' : 'เงินสดนับจริงสำหรับส่งคืน', send / 100, true),
+        moneyRow('เงินสดที่ควรส่งคืนร้าน', send / 100, true),
         moneyRow('แยกส่งบัญชีค่าน้ำ', feeCash / 100),
         moneyRow('ส่งคืนร้านส่วนที่เหลือ', (send - feeCash) / 100),
         moneyRow('ร้านต้องเติมเข้าบัญชีค่าน้ำ', (fee - feeCash) / 100),
-        moneyRow('ร้านต้องคืนแคชเชียร์ที่สำรองเอง', Math.max(0, cents(h.staff_advance) - cents(closing.advanceRepaid)) / 100),
+        moneyRow('ร้านต้องคืนแคชเชียร์ที่สำรองเอง', h.staff_advance),
         moneyRow('เงินสำรองเปิดวัน', closing.cashFloat),
         moneyRow('เติมลิ้นชักระหว่างวัน', closing.cashAdded),
-        moneyRow('ส่งคืนร้านแล้วระหว่างวัน', closing.cashReturned),
-        moneyRow('คืนเงินสำรองจ่ายจากลิ้นชักแล้ว', closing.advanceRepaid),
         expected < 0 ? moneyRow('เงินสดตามรายการติดลบ', expected / 100) : null,
-        observed == null ? null : moneyRow('ผลต่างจากเงินสดที่ควรเหลือ', (cents(observed) - expected) / 100),
       ] : [text('ยังไม่ได้กรอกเงินสำรองเปิดวัน', { color: color.amber })]),
       moneyRow('รับสดจากลูกค้า', h.cash_in),
       moneyRow('จ่ายสดให้ลูกค้า', h.cash_out),
@@ -1633,7 +1629,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
       if (staff.data.role === 'Operator' && !['access','query','table_qr','table_guest_manage','table_cash_payment','table_cash_history','table_cash_bet','table_correct_bet'].includes(input.action)) {
         fail('ADMIN_REQUIRED', 403);
       }
-      if (staff.data.role === 'Cashier' && !['access','query','table_qr','table_guest_manage','table_cash_payment','table_cash_history','table_cash_bet','table_correct_bet','round_open','round_close_with_coverage','round_finalize','table_round_summary','coverage_read','coverage_reserve','coverage_report','banker_payout','daily_staff_round_report','table_cash_report','daily_referral_commission'].includes(input.action)) {
+      if (staff.data.role === 'Cashier' && !['access','query','table_qr','table_guest_manage','table_cash_payment','table_cash_history','table_cash_bet','table_correct_bet','round_open','round_close_with_coverage','round_finalize','table_round_summary','coverage_read','coverage_reserve','coverage_report','banker_payout','daily_staff_round_report','table_cash_report','table_send_cash_report','daily_referral_commission'].includes(input.action)) {
         fail('ADMIN_REQUIRED', 403);
       }
       if (input.action === 'staff_member_wallet_limit') {
@@ -1753,6 +1749,16 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         }
         if (input.action === 'coverage_report') {
           if (typeof input.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input.day)) fail('TABLE_DATE_INVALID');
+          if (input.save_cash_reserve === true) {
+            if (staff.data.member_id !== 'M0000' || !['Admin','Superadmin'].includes(staff.data.role)) fail('OWNER_REQUIRED', 403);
+            const result = await db.rpc('save_daily_cashier_reserve', {
+              p_shop: shopId, p_day: input.day, p_actor: claims.sub,
+              p_opening: input.cash_float, p_added: input.cash_added, p_revision: input.revision,
+            });
+            if (result.error) fail('CASH_RESERVE_UNAVAILABLE', 500);
+            if (result.data?.code !== 'SAVED') fail(result.data?.code || 'CASH_RESERVE_UNAVAILABLE', 409);
+            return reply({ ok: true, reserve: result.data });
+          }
           const result = await db.rpc('daily_round_coverage_report', { p_shop: shopId, p_day: input.day });
           if (result.error) {
             const code = result.error.code;
@@ -1762,7 +1768,11 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
           }
           const wallet = await db.rpc('daily_cashier_wallet_summary', { p_shop: shopId, p_day: input.day });
           if (wallet.error && !['PGRST202', '42883'].includes(wallet.error.code)) fail('TABLE_REPORT_UNAVAILABLE', 500);
-          return reply({ ok: true, coverage: { ...result.data, wallet_summary: wallet.data ?? null } });
+          const reserve = await db.rpc('read_daily_cashier_reserve', { p_shop: shopId, p_day: input.day });
+          if (reserve.error || !reserve.data) fail('CASH_RESERVE_UNAVAILABLE', 500);
+          return reply({ ok: true, coverage: { ...result.data, wallet_summary: wallet.data ?? null,
+            cash_reserve: reserve.data, can_edit_cash_reserve: staff.data.member_id === 'M0000' &&
+              ['Admin','Superadmin'].includes(staff.data.role) } });
         }
         if (typeof input.round_id !== 'string' || input.round_id.length > 100) fail('INVALID_ROUND');
         if (input.action === 'coverage_read') {
@@ -1962,17 +1972,18 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             contents: bubble('รายละเอียด ' + label + ' รายบัญชี', lines) });
         } else {
           const reportArgs = { p_shop: shopId, p_day: input.day };
-          const closing = input.handover;
-          if (closing != null) {
-            const validAmount = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 999999999;
-            if (!['cashFloat','cashAdded','cashReturned','advanceRepaid'].every(key => validAmount(closing[key])) ||
-                (closing.countedCash !== null && !validAmount(closing.countedCash))) fail('TABLE_REPORT_UNAVAILABLE', 400);
-          }
-          const [coverage, wallet] = await Promise.all([
+          const [coverage, wallet, reserve] = await Promise.all([
             db.rpc('daily_round_coverage_report', reportArgs),
             db.rpc('daily_cashier_wallet_summary', reportArgs),
+            db.rpc('read_daily_cashier_reserve', reportArgs),
           ]);
-          if (coverage.error || !coverage.data || wallet.error || !wallet.data) fail('TABLE_REPORT_UNAVAILABLE', 500);
+          if (coverage.error || !coverage.data || wallet.error || !wallet.data || reserve.error || !reserve.data) {
+            fail('TABLE_REPORT_UNAVAILABLE', 500);
+          }
+          if (input.handover?.reserveRevision != null && input.handover.reserveRevision !== reserve.data.revision) {
+            fail('CASH_RESERVE_CHANGED', 409);
+          }
+          const closing = reserve.data;
           reports.push(dailyFinanceFlex(input.day, settings.shop_name || shopId, {
             coverage: coverage.data, closing_cash: closing, wallet_summary: wallet.data,
           }, staff.data.display_name));

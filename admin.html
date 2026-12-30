@@ -7,7 +7,7 @@
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=qr-quiet-zone"></script>
   <script src="table-payments-ui.js?v=report-day"></script>
-  <script src="admin-api-client.js?v=cashier-handover"></script>
+  <script src="admin-api-client.js?v=owner-cash-reserve"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -867,7 +867,7 @@
         <button class="btn btn-blue" type="button" onclick="printDetailedReport()">พิมพ์รายงานชุดนี้ / PDF</button>
       </div>
       <section class="card">
-        <div class="card-title">กระทบยอดส่งเงิน · เงินสำรองและเงินสดนับจริง</div>
+        <div class="card-title">กระทบยอดส่งเงิน · เงินสำรองและยอดตามระบบ</div>
         <div id="dailyCoverageReport" role="status"></div>
         <button class="btn btn-outline" type="button" onclick="shareReportDetails('rounds', this)">แชร์ยอดเล่นและค่าน้ำรายรอบ</button>
       </section>
@@ -2226,17 +2226,16 @@
     }
 
     function cashierHandoverLines(snapshot) {
-      const { coverage, cashFloat, cashAdded, cashReturned, advanceRepaid, countedCash } = snapshot;
+      const { coverage, cashFloat, cashAdded } = snapshot;
       const h = coverage.handover;
       const cents = value => Math.round(Number(value ?? 0) * 100);
-      const expected = cents(cashFloat) + cents(cashAdded) + cents(h.cash_in) - cents(h.cash_out)
-        - cents(cashReturned) - cents(advanceRepaid);
-      const send = Math.max(0, countedCash == null ? expected : cents(countedCash));
+      const expected = cents(cashFloat) + cents(cashAdded) + cents(h.cash_in) - cents(h.cash_out);
+      const send = Math.max(0, expected);
       const fee = Math.max(0, cents(coverage.total_net_fee));
       const feeFromCash = Math.min(fee, send);
-      const advance = cents(h.staff_advance) - cents(advanceRepaid);
+      const advance = cents(h.staff_advance);
       return [
-        reportMoneyLine(countedCash == null ? 'เงินสดที่ควรส่งคืนร้าน' : 'เงินสดนับจริงสำหรับส่งคืน', send / 100),
+        reportMoneyLine('เงินสดที่ควรส่งคืนร้าน', send / 100),
         reportMoneyLine('แยกส่งบัญชีค่าน้ำ', feeFromCash / 100),
         reportMoneyLine('ส่งคืนร้านส่วนที่เหลือ', (send - feeFromCash) / 100),
         reportMoneyLine('ร้านต้องเติมเข้าบัญชีค่าน้ำ', (fee - feeFromCash) / 100),
@@ -2244,10 +2243,7 @@
         reportMoneyLine('เงินสำรองเปิดวัน', cashFloat),
         reportMoneyLine('เติมลิ้นชักระหว่างวัน', cashAdded),
         reportMoneyLine('ส่งคืนร้านแล้วระหว่างวัน', cashReturned),
-        reportMoneyLine('คืนเงินสำรองจ่ายจากลิ้นชักแล้ว', advanceRepaid),
-        advance < 0 ? 'ยอดคืนเงินสำรองจ่ายสูงกว่ายอดที่บันทึก กรุณาตรวจรายการ' : null,
         expected < 0 ? reportMoneyLine('เงินสดตามรายการติดลบ', expected / 100) : null,
-        countedCash == null ? null : reportMoneyLine('ผลต่างจากเงินสดที่ควรเหลือ', (cents(countedCash) - expected) / 100),
       ];
     }
 
@@ -2319,12 +2315,6 @@
       return false;
     }
 
-    function missingCashFloatWarning(snapshot) {
-      return snapshot?.cashFloat == null
-        ? 'ยังไม่ได้กรอกเงินสำรองเปิดวัน หากส่งต่อ ระบบจะใช้ ฿0 เป็นเงินสำรองเปิดวัน\n\n'
-        : '';
-    }
-
     function renderCashierBreakdown(view, coverage) {
       const heading = document.createElement('h4');
       heading.textContent = 'กระทบยอดส่งเงิน';
@@ -2354,8 +2344,6 @@
         share.onclick = async () => {
           if (dailyCoverageSnapshot !== snapshot || document.getElementById('repDateSelector').value !== snapshot.day) return;
           if (!validateClosingCashFields()) return;
-          const warning = missingCashFloatWarning(snapshot);
-          if (warning && !confirm(warning + 'เปิดหน้าเลือกแชต LINE ต่อไหม?')) return;
           share.disabled = true;
           try {
             if (liff.isApiAvailable('shareTargetPicker')) {
@@ -2367,14 +2355,7 @@
             share.disabled = false;
           }
         };
-        const fields = [
-          ['cashFloat', 'เงินสำรองเปิดวัน'],
-          ['cashAdded', 'เงินสดที่ร้านเติมลิ้นชักเพิ่มระหว่างวัน'],
-          ['cashReturned', 'เงินสดที่ส่งคืนร้านแล้วระหว่างวัน'],
-          ['advanceRepaid', 'เงินสำรองส่วนตัวที่คืนแคชเชียร์จากลิ้นชักแล้ว'],
-          ['countedCash', 'เงินสดนับจริงทั้งหมดตอนปิดวัน'],
-        ];
-        for (const [key, label] of fields) {
+        const amountField = (key, label, parent) => {
           const field = document.createElement('label');
           field.style.display = 'block';
           field.textContent = label;
@@ -2386,14 +2367,50 @@
           input.inputMode = 'decimal';
           input.className = 'form-control';
           input.value = snapshot[key] ?? '';
-          if (key === 'cashFloat') input.placeholder = 'เว้นว่าง = ฿0';
-          input.addEventListener('input', () => {
-            snapshot[key] = input.value !== '' && input.validity.valid ? Number(input.value)
-              : ['cashFloat','countedCash'].includes(key) ? null : 0;
-            updateSummary();
-          });
           field.append(input);
-          view.append(field);
+          parent.append(field);
+          return input;
+        };
+        const reserve = document.createElement('p');
+        const showReserve = () => {
+          reserve.textContent = 'เงินสำรองเปิดวัน ' + tableMoney(snapshot.cashFloat)
+            + ' · ร้านเติมระหว่างวัน ' + tableMoney(snapshot.cashAdded)
+            + ' · เงินสำรองรวม ' + tableMoney(snapshot.cashFloat + snapshot.cashAdded);
+        };
+        showReserve();
+        view.append(reserve);
+        if (coverage.can_edit_cash_reserve) {
+          const form = document.createElement('form');
+          const opening = amountField('cashFloat', 'เงินสำรองเปิดวัน', form);
+          const added = amountField('cashAdded', 'ยอดรวมที่ร้านเติมเงินสดระหว่างวัน', form);
+          const save = document.createElement('button');
+          save.className = 'btn btn-outline';
+          save.type = 'submit';
+          save.textContent = 'บันทึกเงินสำรอง';
+          form.append(save);
+          form.onsubmit = async event => {
+            event.preventDefault();
+            if (save.disabled || dailyCoverageSnapshot !== snapshot) return;
+            save.disabled = true;
+            try {
+              const { reserve: saved } = await _supabase.saveCashReserve(snapshot.day,
+                Number(opening.value), Number(added.value), snapshot.reserveRevision);
+              snapshot.cashFloat = Number(saved.cashFloat);
+              snapshot.cashAdded = Number(saved.cashAdded);
+              snapshot.reserveRevision = saved.revision;
+              if (dailyCoverageSnapshot === snapshot) {
+                opening.value = snapshot.cashFloat;
+                added.value = snapshot.cashAdded;
+                showReserve();
+                updateSummary();
+              }
+            } catch (error) {
+              alert(error.message === 'CASH_RESERVE_CHANGED'
+                ? 'ยอดเงินสำรองเปลี่ยนแล้ว กรุณาโหลดรายงานใหม่ก่อนบันทึก'
+                : 'บันทึกเงินสำรองไม่สำเร็จ กรุณาลองใหม่');
+            } finally { save.disabled = false; }
+          };
+          view.append(form);
         }
         view.append(summary, share);
       }
@@ -2433,7 +2450,12 @@
         if (!isCurrent()) return;
         if (!coverage?.channels?.wallet || !coverage?.channels?.table) throw new Error('COVERAGE_REPORT_FORMAT');
         view.replaceChildren();
-        dailyCoverageSnapshot = { day, coverage, cashFloat: null, cashAdded: 0, cashReturned: 0, advanceRepaid: 0, countedCash: null };
+        if (!coverage.cash_reserve) {
+          view.textContent = 'ยังโหลดเงินสำรองจากระบบไม่ได้ กรุณาลองใหม่';
+          return;
+        }
+        dailyCoverageSnapshot = { day, coverage, cashFloat: Number(coverage.cash_reserve.cashFloat),
+          cashAdded: Number(coverage.cash_reserve.cashAdded), reserveRevision: coverage.cash_reserve.revision };
         renderCashierBreakdown(view, coverage);
         if (!coverage.settled_bills) {
           const empty = document.createElement('p');
@@ -2801,8 +2823,6 @@
         return alert('กรุณาเปิดหลังบ้านจาก LINE เพื่อแชร์รายงาน Flex');
       }
       if (!validateClosingCashFields()) return;
-      const warning = missingCashFloatWarning(snapshot);
-      if (warning && !confirm(warning + 'เปิดหน้าเลือกแชต LINE ต่อไหม?')) return;
       button.disabled = true;
       try { await liff.shareTargetPicker([cashierSummaryFlex(snapshot)]); }
       catch { alert('แชร์ Flex ไม่สำเร็จ กรุณาลองใหม่จากแอป LINE'); }
@@ -3047,11 +3067,9 @@
         if (!snapshot?.coverage.handover) alert('กรุณารอให้ข้อมูลกระทบยอดของวันที่เลือกโหลดเสร็จ');
         return;
       }
-      const warning = closingReport ? missingCashFloatWarning(snapshot) : '';
-      if (!confirm(warning + 'ส่ง' + title + ' ไปยัง ' + (partnerReportGroupName || 'กลุ่ม LINE หุ้นส่วน') + ' ใช่ไหม')) return;
+      if (!confirm('ส่ง' + title + ' ไปยัง ' + (partnerReportGroupName || 'กลุ่ม LINE หุ้นส่วน') + ' ใช่ไหม')) return;
       const handover = closingReport ? {
-        cashFloat: snapshot.cashFloat ?? 0, cashAdded: snapshot.cashAdded, cashReturned: snapshot.cashReturned,
-        advanceRepaid: snapshot.advanceRepaid, countedCash: snapshot.countedCash,
+        reserveRevision: snapshot.reserveRevision,
       } : undefined;
       const key = JSON.stringify([currentShopId, day, kind, memberId, handover]);
       if (!cashReportDeliveries.has(key)) cashReportDeliveries.set(key, crypto.randomUUID());
@@ -3061,7 +3079,7 @@
         cashReportDeliveries.delete(key);
         alert('LINE รับคำขอส่งรายงานเข้ากลุ่มหุ้นส่วนแล้ว');
       } catch (error) {
-        alert(({ TABLE_REPORT_LINE_NOT_READY: 'กรุณาตั้ง LINE Group ID กลุ่มหุ้นส่วน และเปิดการแจ้งเตือน LINE',
+        alert(({ CASH_RESERVE_CHANGED: 'เจ้าของร้านแก้ยอดเงินสำรองแล้ว กรุณาโหลดรายงานใหม่ก่อนส่ง', TABLE_REPORT_LINE_NOT_READY: 'กรุณาตั้ง LINE Group ID กลุ่มหุ้นส่วน และเปิดการแจ้งเตือน LINE',
           TABLE_REPORT_LINE_FAILED: 'LINE ไม่รับรายงาน กรุณาตรวจการตั้งค่าผู้รับ LINE ของร้าน' })[error.message]
           || 'ยังยืนยันผลการส่งรายงานไม่ได้ กรุณาตรวจ LINE ก่อนส่งซ้ำ');
       } finally { button.disabled = false; }
