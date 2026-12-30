@@ -2037,19 +2037,29 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             ...result.data, coverage: coverage.data, closing_cash: closing, wallet_summary: wallet.data ?? null, customer_wallet_liability: audit.data.total,
             wallet_as_of: audit.data.as_of, wallet_count: audit.data.count, wallet_codes: codes,
           }, staff.data.display_name));
-          const amount = value => '฿' + Number(value).toLocaleString('th-TH');
-          const header = 'ยอดเล่น / ค่าน้ำสุทธิรายรอบ · ' + input.day;
-          let text = header;
-          for (const row of coverage.data?.rounds ?? []) {
-            const line = row.round_id + ' · Wallet ' + amount(row.wallet_stake) + ' / ' + amount(row.wallet_fee)
-              + ' · โต๊ะ ' + amount(row.table_stake) + ' / ' + amount(row.table_fee);
-            if (text.length + line.length + 1 > 4500) {
-              reports.push({ type: 'text', text });
-              text = header;
-            }
-            text += '\n' + line;
+          const rounds = coverage.data?.rounds ?? [];
+          const pageSize = 12;
+          const pages = Math.ceil(rounds.length / pageSize);
+          const text = (value, options = {}) => ({
+            type: 'text', text: value, wrap: true, size: 'sm', color: '#E5E7EB', ...options,
+          });
+          for (let page = 0; page < pages; page++) {
+            const rows = rounds.slice(page * pageSize, (page + 1) * pageSize);
+            reports.push({ type: 'flex', altText: 'ค่าน้ำรายรอบ · ' + input.day + ' · หน้า ' + (page + 1) + '/' + pages,
+              contents: {
+                type: 'bubble', size: 'mega',
+                header: { type: 'box', layout: 'vertical', backgroundColor: '#202433', paddingAll: 'lg', spacing: 'sm',
+                  contents: [text('ยอดเล่น / ค่าน้ำสุทธิรายรอบ', { weight: 'bold', color: '#60A5FA', size: 'lg' }),
+                    text(input.day + ' · หน้า ' + (page + 1) + '/' + pages, { size: 'xs' })] },
+                body: { type: 'box', layout: 'vertical', backgroundColor: '#141720', paddingAll: 'lg', spacing: 'sm',
+                  contents: rows.flatMap((round, index) => [
+                    ...(index ? [{ type: 'separator', color: '#374151' }] : []),
+                    text(round.round_id, { color: '#FBBF24', weight: 'bold' }),
+                    text('Wallet ' + money(round.wallet_stake) + ' / ' + money(round.wallet_fee)
+                      + ' · โต๊ะ ' + money(round.table_stake) + ' / ' + money(round.table_fee)),
+                  ]) },
+              } });
           }
-          if (text !== header) reports.push({ type: 'text', text });
         }
         for (let i = 0; i < reports.length; i += 5) {
           const retryKey = i === 0 ? input.delivery_id : input.delivery_id.slice(0, 24) +

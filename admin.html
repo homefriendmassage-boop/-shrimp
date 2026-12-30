@@ -892,11 +892,7 @@
   </div>
   
   <div id="printDetailedReportArea" class="layout-a4" style="display:none"></div>
-  <dialog id="detailedReportCopy">
-    <form method="dialog"><button class="btn btn-outline">ปิด</button></form>
-    <label for="detailedReportText">คัดลอกข้อความเพื่อส่งเข้ากลุ่ม LINE</label>
-    <textarea id="detailedReportText" class="form-control" rows="12" readonly></textarea>
-  </dialog>
+
   <div id="printAreaA4" class="print-only layout-a4" style="display: none;">
       <div class="report-header">
           <h2 style="margin-bottom: 5px;">รายงานสรุปยอดประจำวัน - บ่อตกกุ้ง</h2>
@@ -2332,11 +2328,9 @@
           try {
             if (liff.isApiAvailable('shareTargetPicker')) {
               try { await liff.shareTargetPicker([cashierSummaryFlex(snapshot)]); return; }
-              catch { /* Select the visible report for manual copying. */ }
+              catch { alert('แชร์ Flex ไม่สำเร็จ กรุณาเปิดหลังบ้านจาก LINE แล้วลองอีกครั้ง'); return; }
             }
-            preview.focus();
-            preview.select();
-            alert('คัดลอกข้อความที่เลือกแล้วนำไปวางในกลุ่ม LINE หุ้นส่วน');
+            alert('กรุณาเปิดหลังบ้านจาก LINE เพื่อแชร์รายงาน Flex');
           } finally {
             share.disabled = false;
           }
@@ -2768,28 +2762,50 @@
     async function shareDetailedReport(button) {
       const report = buildDetailedReport();
       if (!report) return;
-      const lines = [...report.querySelectorAll('h2,h3,h4,p,legend,strong,caption,tr')].map(element =>
-        element.matches('tr') ? [...element.cells].map(cell => cell.textContent.trim()).join(' · ') : element.textContent.trim()
-      ).filter(Boolean);
-      const messages = [];
-      for (const line of lines) {
-        const last = messages.at(-1);
-        if (last && last.text.length + line.length + 1 <= 4500) last.text += '\n' + line;
-        else messages.push({ type: 'text', text: line });
+      if (!liff.isApiAvailable('shareTargetPicker')) {
+        return alert('กรุณาเปิดหลังบ้านจาก LINE เพื่อแชร์รายงาน Flex');
       }
-      button.disabled = true;
-      try {
-        if (messages.length <= 5 && liff.isApiAvailable('shareTargetPicker')) {
-          try { await liff.shareTargetPicker(messages); return; }
-          catch { /* Let the user copy the report if LINE sharing is unavailable. */ }
+      const title = report.firstElementChild.textContent;
+      const cards = [];
+      const colors = ['#34D399', '#60A5FA', '#FBBF24', '#C4B5FD'];
+      const text = (value, options = {}) => ({
+        type: 'text', text: value, wrap: true, size: 'sm', color: '#E5E7EB', ...options,
+      });
+      const headings = [...report.children].filter(node => node.tagName === 'H3');
+      for (const [index, heading] of headings.entries()) {
+        const lines = [...heading.nextElementSibling.querySelectorAll('h4,p,legend,caption,tr')]
+          .flatMap(node => node.matches('tr')
+            ? [[...node.cells].map(cell => cell.textContent.trim()).filter(Boolean).join(' · ')]
+            : node.closest('tr') ? [] : node.textContent.trim().split('\n'))
+          .map(line => line.trim()).filter(Boolean);
+        const pageSize = 15;
+        const pages = Math.max(1, Math.ceil(lines.length / pageSize));
+        for (let page = 0; page < pages; page++) {
+          const rows = lines.slice(page * pageSize, (page + 1) * pageSize);
+          cards.push({
+            type: 'bubble', size: 'mega',
+            header: { type: 'box', layout: 'vertical', backgroundColor: '#202433', paddingAll: 'lg', spacing: 'sm',
+              contents: [text(heading.textContent.trim(), { color: colors[index % colors.length], size: 'lg', weight: 'bold' }),
+                text(title, { size: 'xs' }),
+                ...(pages > 1 ? [text('หน้า ' + (page + 1) + '/' + pages, { size: 'xs' })] : [])] },
+            body: { type: 'box', layout: 'vertical', backgroundColor: '#141720', paddingAll: 'lg', spacing: 'md',
+              contents: (rows.length ? rows : ['ไม่มีรายการ']).flatMap((line, offset) => [
+                ...(offset ? [{ type: 'separator', color: '#374151' }] : []), text(line),
+              ]) },
+          });
         }
-        const field = document.getElementById('detailedReportText');
-        field.value = lines.join('\n');
-        document.getElementById('detailedReportCopy').showModal();
-        field.select();
-      } finally {
-        button.disabled = false;
       }
+      const messages = [];
+      for (let index = 0; index < cards.length; index += 5) {
+        const contents = cards.slice(index, index + 5);
+        messages.push({ type: 'flex', altText: title.slice(0, 300),
+          contents: contents.length === 1 ? contents[0] : { type: 'carousel', contents } });
+      }
+      if (messages.length > 5) return alert('รายละเอียดเกินขนาดที่ LINE รับได้ในครั้งเดียว กรุณาใช้ปุ่มแชร์ Flex สรุปหรือพิมพ์รายงานฉบับเต็ม');
+      button.disabled = true;
+      try { await liff.shareTargetPicker(messages); }
+      catch { alert('แชร์ Flex ไม่สำเร็จ กรุณาลองใหม่จากแอป LINE'); }
+      finally { button.disabled = false; }
     }
 
     function printReport(paperType) {

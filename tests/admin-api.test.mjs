@@ -589,7 +589,10 @@ test('daily report sends only to the configured partner group', async () => {
       assert(['daily_group_finance_report','daily_round_coverage_report','daily_cashier_wallet_summary'].includes(name));
       if (name === 'daily_cashier_wallet_summary') return { data:{ available:400, held:600, held_day:600, credited:1000, paid:0, bonus:20 } };
       if (name === 'daily_round_coverage_report') return { data:{ settled_bills:0, total_net_fee:3062,
-        handover:{ cash_in:15500, cash_out:18540, staff_advance:0, transfer_in:5000 } } };
+        handover:{ cash_in:15500, cash_out:18540, staff_advance:0, transfer_in:5000 },
+        rounds:Array.from({ length:13 }, (_, i) => ({
+          round_id:'R-' + i, wallet_stake:100, wallet_fee:5, table_stake:200, table_fee:10,
+        })) } };
       assert.deepEqual(args,{ p_shop:'SHOP_001', p_day:'2026-11-13' });
       return { data:{ customer_wallet_liability:500, wallet_as_of:'2026-11-13T13:00:00Z' } };
     },
@@ -608,6 +611,8 @@ test('daily report sends only to the configured partner group', async () => {
   assert.equal((await handler(request({ action:'wallet_balance_audit', member_id:'M0001' }))).status,200);
   assert.equal((await handler(request({ action:'table_send_cash_report',day:'2026-11-13',
     member_id:'M0001',delivery_id:'97b30417-a83c-4825-97da-16132977b4b3' }))).status,200);
+  assert.deepEqual(sent[0].messages.map(message => message.type), ['flex','flex','flex']);
+  assert.match(sent[0].messages[2].altText, /2\/2$/);
   assert.match(JSON.stringify(sent[0]), /SHOP001-M0001/);
   for (const amount of ['14,960', '3,062', '11,898']) assert.match(JSON.stringify(sent[0]), new RegExp(amount));
   assert.match(JSON.stringify(sent[0]), /ยอดเครดิตคงเหลือ ณ เวลาส่งรายงาน/);
