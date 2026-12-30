@@ -867,12 +867,14 @@
         <button class="btn btn-blue" type="button" onclick="printDetailedReport()">พิมพ์รายงานชุดนี้ / PDF</button>
       </div>
       <section class="card">
-        <div class="card-title">กระทบยอดผู้เล่นและผู้แนะนำ</div>
-        <div id="dailyMemberReconciliation" role="status"></div>
+        <div class="card-title">กระทบยอดส่งเงิน · เงินสำรองและเงินสดนับจริง</div>
+        <div id="dailyCoverageReport" role="status"></div>
+        <button class="btn btn-outline" type="button" onclick="shareReportDetails('rounds', this)">แชร์ยอดเล่นและค่าน้ำรายรอบ</button>
       </section>
       <section class="card">
-        <div class="card-title">ค่าน้ำและผลรับจบแยกช่องทาง</div>
-        <div id="dailyCoverageReport" role="status"></div>
+        <div class="card-title">กระทบยอดผู้เล่นและผู้แนะนำ</div>
+        <div id="dailyMemberReconciliation" role="status"></div>
+        <button class="btn btn-outline" type="button" onclick="shareReportDetails('members', this)">แชร์กระทบยอดและผู้แนะนำ</button>
       </section>
       <section class="card">
         <div class="card-title">ปิดยอดจ่ายแบงเกอร์</div>
@@ -883,6 +885,7 @@
         <div class="card-title">รายงานเงินสดรายโต๊ะ</div>
         <p style="color:var(--text-muted)">รับและจ่ายเงินสดนับตามเวลาที่บันทึกจริง</p>
         <div id="cashTableReport" role="status"></div>
+        <button class="btn btn-outline" type="button" onclick="shareReportDetails('tables', this)">แชร์เงินสดรายโต๊ะ</button>
       </section>
       <div class="card">
          <div class="card-title" style="color: var(--text-main); font-size: 1rem;"><i class="fa-solid fa-list"></i> ประวัติการออกรอบของวันนี้</div>
@@ -2787,6 +2790,63 @@
       finally { button.disabled = false; }
     }
 
+    function reportDetailRows(kind, day) {
+      if (kind === 'rounds') {
+        if (dailyCoverageSnapshot?.day !== day) return null;
+        return (dailyCoverageSnapshot.coverage.rounds ?? []).flatMap(round => {
+          const amounts = [
+            reportMoneyLine('เล่น Wallet', round.wallet_stake), reportMoneyLine('ค่าน้ำ Wallet', round.wallet_fee),
+            reportMoneyLine('เล่นโต๊ะ', round.table_stake), reportMoneyLine('ค่าน้ำโต๊ะ', round.table_fee),
+          ].filter(Boolean);
+          return amounts.length ? [round.round_id + '\n' + amounts.join(' · ')] : [];
+        });
+      }
+      const report = cachedReportData;
+      if (report.day !== day) return null;
+      if (kind === 'tables') return report.cashRows ?? null;
+      if (!report.reconciliation) return null;
+      const groups = [
+        ['Wallet ผู้เล่น', report.reconciliation.players, [['ฝาก','deposits'],['เล่นได้/เสียสุทธิ','play_net']]],
+        ['ค่าแนะนำ', report.reconciliation.referrals, [['ค่าแนะนำเข้า','earned'],['ค่าธรรมเนียม','fee']]],
+      ];
+      return groups.flatMap(([title, members, activity]) => {
+        const fields = [...activity, ['จ่ายแล้ว','paid'], ['รอโอน','pending']];
+        const rows = members.flatMap(member => {
+          const amounts = fields.map(([label, key]) => reportMoneyLine(label, member[key])).filter(Boolean);
+          if (!amounts.length) return [];
+          const balance = reportMoneyLine('คงเหลือ', member.balance);
+          return [member.member_id + ' · ' + [...amounts, ...(balance ? [balance] : [])].join(' · ')];
+        });
+        return rows.length ? [title, ...rows] : [];
+      });
+    }
+
+    async function shareReportDetails(kind, button) {
+      const day = document.getElementById('repDateSelector').value;
+      if (!day) return alert('กรุณาเลือกวันที่บัญชี');
+      const rows = reportDetailRows(kind, day);
+      if (!rows) return alert('กรุณารอให้รายงานของวันที่เลือกโหลดเสร็จ');
+      if (!rows.length) return alert('ไม่มีรายการที่มียอดในวันที่เลือก');
+      if (!liff.isApiAvailable('shareTargetPicker')) return alert('กรุณาเปิดหลังบ้านจาก LINE เพื่อเลือกแชต');
+      const titles = { rounds: 'ยอดเล่นและค่าน้ำรายรอบ', members: 'กระทบยอดผู้เล่นและผู้แนะนำ', tables: 'รายงานเงินสดรายโต๊ะ' };
+      const header = titles[kind] + ' · ' + (adminShopName || currentShopId) + ' · ' + day;
+      const messages = [];
+      let text = header;
+      for (const row of rows) {
+        if (text.length + row.length + 2 > 4500) {
+          messages.push({ type: 'text', text });
+          text = header;
+        }
+        text += '\n\n' + row;
+      }
+      messages.push({ type: 'text', text });
+      if (messages.length > 5) return alert('รายละเอียดเกินขนาดที่ LINE ส่งได้ครั้งเดียว กรุณาใช้ปุ่มพิมพ์ / PDF');
+      button.disabled = true;
+      try { await liff.shareTargetPicker(messages); }
+      catch { alert('แชร์รายงานไม่สำเร็จ กรุณาลองใหม่จากแอป LINE'); }
+      finally { button.disabled = false; }
+    }
+
     function printReport(paperType) {
         if (cachedReportData.day !== document.getElementById('repDateSelector').value || !cachedReportData.day) {
           return alert('กรุณารอให้รายงานของวันที่เลือกโหลดเสร็จก่อนพิมพ์');
@@ -3658,16 +3718,19 @@
         if (document.getElementById('repDateSelector').value !== day) return;
         list.replaceChildren();
         if (!tables.length) list.textContent = 'ไม่มีรายการโต๊ะเงินสดในวันที่เลือก';
-        const rows = tables.map(desk => {
-          const money = amount => Number(amount).toLocaleString('th-TH');
+        const rows = tables.flatMap(desk => {
           const label = desk.parent_table_no
             ? (desk.parent_table_name || 'โต๊ะ ' + desk.parent_table_no) + ' / ' + (desk.table_name || 'บิลย่อย')
             : (desk.table_name || 'โต๊ะ ' + desk.table_no);
-          return label + ' · ยอดลง ฿' + money(desk.played)
-            + ' · ยอดชนะ ฿' + money(desk.won) + ' · รับสด ฿' + money(desk.received)
-            + ' · จ่ายสด ฿' + money(desk.paid) + ' · เงินสดสุทธิ ฿' + money(desk.received - desk.paid)
-            + (desk.pending ? ' · รอผล ' + desk.pending + ' บิล' : '');
+          const amounts = [
+            reportMoneyLine('ยอดลง', desk.played), reportMoneyLine('ยอดชนะ', desk.won),
+            reportMoneyLine('รับสด', desk.received), reportMoneyLine('จ่ายสด', desk.paid),
+            reportMoneyLine('เงินสดสุทธิ', Number(desk.received) - Number(desk.paid)),
+            Number(desk.pending) > 0 ? 'รอผล ' + desk.pending + ' บิล' : null,
+          ].filter(Boolean);
+          return amounts.length ? [label + ' · ' + amounts.join(' · ')] : [];
         });
+        if (tables.length && !rows.length) list.textContent = 'ไม่มีรายการโต๊ะเงินสดที่มียอดในวันที่เลือก';
         for (const text of rows) {
           const row = document.createElement('p');
           row.textContent = text;
