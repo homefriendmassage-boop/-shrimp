@@ -2228,8 +2228,7 @@
     function cashierHandoverLines(snapshot) {
       const { coverage, cashFloat, cashAdded, cashReturned, advanceRepaid, countedCash } = snapshot;
       const h = coverage.handover;
-      if (cashFloat == null) return ['กรอกเงินสำรองเปิดวันเพื่อคำนวณยอดส่ง'];
-      const cents = value => Math.round(Number(value) * 100);
+      const cents = value => Math.round(Number(value ?? 0) * 100);
       const expected = cents(cashFloat) + cents(cashAdded) + cents(h.cash_in) - cents(h.cash_out)
         - cents(cashReturned) - cents(advanceRepaid);
       const send = Math.max(0, countedCash == null ? expected : cents(countedCash));
@@ -2313,6 +2312,19 @@
       };
     }
 
+    function validateClosingCashFields() {
+      const invalid = document.querySelector('#dailyCoverageReport input:invalid');
+      if (!invalid) return true;
+      invalid.reportValidity();
+      return false;
+    }
+
+    function missingCashFloatWarning(snapshot) {
+      return snapshot?.cashFloat == null
+        ? 'ยังไม่ได้กรอกเงินสำรองเปิดวัน หากส่งต่อ ระบบจะใช้ ฿0 เป็นเงินสำรองเปิดวัน\n\n'
+        : '';
+    }
+
     function renderCashierBreakdown(view, coverage) {
       const heading = document.createElement('h4');
       heading.textContent = 'กระทบยอดส่งเงิน';
@@ -2341,6 +2353,9 @@
         share.textContent = 'แชร์รายงาน Flex · เลือกแชต LINE';
         share.onclick = async () => {
           if (dailyCoverageSnapshot !== snapshot || document.getElementById('repDateSelector').value !== snapshot.day) return;
+          if (!validateClosingCashFields()) return;
+          const warning = missingCashFloatWarning(snapshot);
+          if (warning && !confirm(warning + 'เปิดหน้าเลือกแชต LINE ต่อไหม?')) return;
           share.disabled = true;
           try {
             if (liff.isApiAvailable('shareTargetPicker')) {
@@ -2371,6 +2386,7 @@
           input.inputMode = 'decimal';
           input.className = 'form-control';
           input.value = snapshot[key] ?? '';
+          if (key === 'cashFloat') input.placeholder = 'เว้นว่าง = ฿0';
           input.addEventListener('input', () => {
             snapshot[key] = input.value !== '' && input.validity.valid ? Number(input.value)
               : ['cashFloat','countedCash'].includes(key) ? null : 0;
@@ -2784,6 +2800,9 @@
       if (!liff.isApiAvailable('shareTargetPicker')) {
         return alert('กรุณาเปิดหลังบ้านจาก LINE เพื่อแชร์รายงาน Flex');
       }
+      if (!validateClosingCashFields()) return;
+      const warning = missingCashFloatWarning(snapshot);
+      if (warning && !confirm(warning + 'เปิดหน้าเลือกแชต LINE ต่อไหม?')) return;
       button.disabled = true;
       try { await liff.shareTargetPicker([cashierSummaryFlex(snapshot)]); }
       catch { alert('แชร์ Flex ไม่สำเร็จ กรุณาลองใหม่จากแอป LINE'); }
@@ -3021,10 +3040,17 @@
       }
       const title = memberId ? 'รายละเอียด ' + label + ' ของ ' + formatMemberCode(currentShopId, memberId)
         : kind ? 'สรุปยอดคงเหลือ ' + label + ' ทุกบัญชี' : 'รายงานประจำวันที่บัญชี ' + day;
-      if (!day || button.disabled || !confirm('ส่ง' + title + ' ไปยัง ' + (partnerReportGroupName || 'กลุ่ม LINE หุ้นส่วน') + ' ใช่ไหม')) return;
+      if (!day || button.disabled) return;
       const snapshot = dailyCoverageSnapshot?.day === day ? dailyCoverageSnapshot : null;
-      const handover = !memberId && !kind && snapshot?.cashFloat != null ? {
-        cashFloat: snapshot.cashFloat, cashAdded: snapshot.cashAdded, cashReturned: snapshot.cashReturned,
+      const closingReport = !memberId && !kind;
+      if (closingReport && (!snapshot?.coverage.handover || !validateClosingCashFields())) {
+        if (!snapshot?.coverage.handover) alert('กรุณารอให้ข้อมูลกระทบยอดของวันที่เลือกโหลดเสร็จ');
+        return;
+      }
+      const warning = closingReport ? missingCashFloatWarning(snapshot) : '';
+      if (!confirm(warning + 'ส่ง' + title + ' ไปยัง ' + (partnerReportGroupName || 'กลุ่ม LINE หุ้นส่วน') + ' ใช่ไหม')) return;
+      const handover = closingReport ? {
+        cashFloat: snapshot.cashFloat ?? 0, cashAdded: snapshot.cashAdded, cashReturned: snapshot.cashReturned,
         advanceRepaid: snapshot.advanceRepaid, countedCash: snapshot.countedCash,
       } : undefined;
       const key = JSON.stringify([currentShopId, day, kind, memberId, handover]);
