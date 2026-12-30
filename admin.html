@@ -7,7 +7,7 @@
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=qr-quiet-zone"></script>
   <script src="table-payments-ui.js?v=report-day"></script>
-  <script src="admin-api-client.js?v=table-round-tools"></script>
+  <script src="admin-api-client.js?v=cashier-handover"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -2222,66 +2222,89 @@
     let dailyCoverageSnapshot;
     let dailyCoverageRequest = 0;
 
-    function cashierReportLines(coverage) {
-      const totals = coverage.channels;
+    function cashierHandoverLines(snapshot) {
+      const { coverage, cashFloat, cashAdded, cashReturned, advanceRepaid, countedCash } = snapshot;
       const h = coverage.handover;
+      const cents = value => Math.round(Number(value) * 100);
+      const format = value => tableMoney(value / 100);
+      if (cashFloat == null) return ['กรอกเงินสำรองเปิดวันเพื่อคำนวณยอดส่ง'];
+      const expected = cents(cashFloat) + cents(cashAdded) + cents(h.cash_in) - cents(h.cash_out)
+        - cents(cashReturned) - cents(advanceRepaid);
+      const send = Math.max(0, countedCash == null ? expected : cents(countedCash));
+      const fee = Math.max(0, cents(coverage.total_net_fee));
+      const feeFromCash = Math.min(fee, send);
+      const outstandingAdvance = cents(h.staff_advance) - cents(advanceRepaid);
       return [
-        'ค่าน้ำสุทธิ Wallet ' + tableMoney(totals.wallet.net_fee) + ' · โต๊ะ ' + tableMoney(totals.table.net_fee)
-          + ' · รวม ' + tableMoney(coverage.total_net_fee),
-        ...(h ? [
-          'เงินสดสุทธิที่ระบุวิธีแล้ว ' + tableMoney(Number(h.cash_in) - Number(h.cash_out))
-            + ' · รับ ' + tableMoney(h.cash_in) + ' · จ่าย ' + tableMoney(h.cash_out),
-          'โอนรับชำระโต๊ะ ' + tableMoney(h.transfer_in) + ' · โอนจ่ายให้โต๊ะ ' + tableMoney(h.transfer_out),
-          'พนักงานสำรองจ่าย ' + tableMoney(h.staff_advance) + ' · เติม Wallet ตรวจสลิปอัตโนมัติ ' + tableMoney(h.verified_wallet_topups),
-          'ยังไม่ระบุวิธีรับ ' + tableMoney(h.unknown_in) + ' · จ่าย ' + tableMoney(h.unknown_out),
-        ] : []),
+        (countedCash == null ? 'เงินสดที่ควรส่งคืนร้าน ' : 'เงินสดนับจริงที่ส่งคืนร้าน ') + format(send),
+        'แยกส่งบัญชีค่าน้ำ ' + format(feeFromCash) + ' · ส่งคืนร้านส่วนที่เหลือ ' + format(send - feeFromCash),
+        'ร้านต้องเติมเข้าบัญชีค่าน้ำอีก ' + format(fee - feeFromCash),
+        'ร้านต้องคืนแคชเชียร์ที่สำรองเอง ' + format(Math.max(0, outstandingAdvance)),
+        'เงินสำรองเปิดวัน ' + tableMoney(cashFloat) + ' · เติมลิ้นชักระหว่างวัน ' + tableMoney(cashAdded),
+        'ส่งคืนร้านระหว่างวัน ' + tableMoney(cashReturned) + ' · คืนเงินสำรองจ่ายจากลิ้นชักแล้ว ' + tableMoney(advanceRepaid),
+        ...(outstandingAdvance < 0 ? ['ยอดคืนเงินสำรองจ่ายสูงกว่ายอดที่บันทึก กรุณาตรวจรายการ'] : []),
+        ...(expected < 0 ? ['กระทบยอดแล้วเงินสดติดลบ ' + format(-expected) + ' กรุณาตรวจรายการเงินสด'] : []),
+        ...(countedCash == null ? [] : ['เงินสดที่ควรเหลือ ' + format(expected) + ' · ผลต่างจากยอดนับ ' + format(cents(countedCash) - expected)]),
       ];
     }
 
-    function partnerSummaryText(day, coverage, countedCash) {
-      const { wallet, table } = coverage.channels;
+    function partnerSummaryText(snapshot) {
+      const { day, coverage } = snapshot;
       const h = coverage.handover;
-      const cash = Math.round(Number(h.cash_in) * 100) - Math.round(Number(h.cash_out) * 100);
-      const walletFee = Math.round(Number(wallet.net_fee) * 100);
-      const tableFee = Math.round(Number(table.net_fee) * 100);
-      const cashMargin = Math.round(Number(table.stake) * 100) - Math.round(Number(table.payout) * 100);
-      const walletMargin = Math.round(Number(wallet.stake) * 100) - Math.round(Number(wallet.payout) * 100);
-      const gap = tableFee - cashMargin;
-      const total = Math.round(Number(coverage.total_net_fee) * 100);
-      const matches = gap >= 0 && cash >= 0 && walletFee >= 0 && cash === cashMargin &&
-        walletMargin - walletFee === gap && total === tableFee + walletFee &&
-        ['transfer_in','transfer_out','staff_advance','unknown_in','unknown_out'].every(key => Number(h[key]) === 0) &&
-        [wallet, table].every(channel => Number(channel.referral) === 0 &&
-          (channel.recipients ?? []).every(item => Number(item.pnl) === 0));
-      const format = cents => tableMoney(cents / 100);
+      const wallet = coverage.wallet_summary;
       return [
-        'สรุปรายได้และยอดนำส่ง · ' + (adminShopName || currentShopId) + ' · วันที่บัญชี ' + day,
-        'ค่าน้ำสุทธิรวม ' + format(total) + ' (โต๊ะ ' + format(tableFee) + ' + Wallet ' + format(walletFee) + ')',
-        ...(matches ? [
-          'แคชเชียร์หน้าร้าน ' + format(cash) + ' ตามยอดเงินสดสุทธิ',
-          'ผู้ดูแล Wallet ' + format(walletFee + gap) + ' (ค่าน้ำออนไลน์ ' + format(walletFee) + ' + ส่วนของโต๊ะ ' + format(gap) + ')',
-          'ยอดนำส่งตามรายงาน ' + format(total),
-          'ตรวจเงินสดและหลักฐานที่เคยส่งก่อนนำส่งยอดคงเหลือ',
-        ] : [
-          'เงินสดสุทธิที่ระบุวิธีแล้ว ' + format(cash),
-          'โอนรับชำระโต๊ะ ' + tableMoney(h.transfer_in) + ' · โอนจ่ายโต๊ะ ' + tableMoney(h.transfer_out),
-          'ยังไม่ระบุวิธี รับ ' + tableMoney(h.unknown_in) + ' · จ่าย ' + tableMoney(h.unknown_out),
-          'ยอดนำส่งแต่ละคนรอกระทบกับรายการรับ–จ่ายและหลักฐานโอน',
-        ]),
-        ...(countedCash == null ? [] : ['เงินสดนับจริง ' + tableMoney(countedCash) +
-          ' · ผลต่างจากเงินสดสุทธิ ' + format(Math.round(countedCash * 100) - cash)]),
+        'ปิดยอดแคชเชียร์ · ' + (adminShopName || currentShopId) + ' · ' + day,
+        '',
+        ...cashierHandoverLines(snapshot),
+        'รับสดจากลูกค้า ' + tableMoney(h.cash_in) + ' · จ่ายสดให้ลูกค้า ' + tableMoney(h.cash_out),
+        '',
+        'บัญชีร้านและ Wallet',
+        'โอนชำระโต๊ะเข้าร้าน ' + tableMoney(h.transfer_in) + ' · ร้านโอนจ่ายโต๊ะ ' + tableMoney(h.transfer_out),
+        'เติม Wallet ผ่านสลิปอัตโนมัติ ' + tableMoney(h.verified_wallet_topups),
+        ...(wallet ? [
+          'เครดิต Wallet เพิ่มวันนี้ ' + tableMoney(wallet.credited) + ' · ถอนจ่ายแล้ว ' + tableMoney(wallet.paid),
+          'ถอนรอจ่ายวันนี้ ' + tableMoney(wallet.held_day) + ' · รอจ่ายสะสม ' + tableMoney(wallet.held),
+          'Wallet ใช้ได้รวมล่าสุด ' + tableMoney(wallet.available) + ' · โบนัสคงเหลือ ' + tableMoney(wallet.bonus),
+        ] : ['ยอด Wallet รวมยังไม่พร้อม']),
+        '',
+        'ค่าน้ำสุทธิรวม ' + tableMoney(coverage.total_net_fee) + ' · Wallet ' + tableMoney(coverage.channels.wallet.net_fee)
+          + ' · โต๊ะ ' + tableMoney(coverage.channels.table.net_fee),
+        'ค่าแนะนำเข้าโบนัส ' + tableMoney(Number(coverage.channels.wallet.referral) + Number(coverage.channels.table.referral)),
+        ...(Number(h.unknown_in) || Number(h.unknown_out) ? [
+          'รายการยังไม่ระบุวิธี · รับ ' + tableMoney(h.unknown_in) + ' · จ่าย ' + tableMoney(h.unknown_out),
+        ] : []),
       ].join('\n');
+    }
+
+    function cashierSummaryFlex(snapshot) {
+      const [title, ...sections] = partnerSummaryText(snapshot).split('\n\n');
+      const colors = ['#34D399', '#60A5FA', '#FBBF24'];
+      const text = (value, options = {}) => ({
+        type: 'text', text: value, wrap: true, size: 'sm', color: '#E5E7EB', ...options,
+      });
+      return {
+        type: 'flex',
+        altText: title.slice(0, 300),
+        contents: {
+          type: 'bubble', size: 'mega',
+          header: { type: 'box', layout: 'vertical', backgroundColor: '#202433', paddingAll: 'lg',
+            contents: [text(title, { size: 'lg', weight: 'bold' })] },
+          body: { type: 'box', layout: 'vertical', backgroundColor: '#141720', paddingAll: 'lg', spacing: 'lg',
+            contents: sections.flatMap((section, index) => {
+              const [heading, ...lines] = section.split('\n');
+              return [
+                ...(index ? [{ type: 'separator', color: '#374151' }] : []),
+                { type: 'box', layout: 'vertical', spacing: 'sm',
+                  contents: [text(heading, { weight: 'bold', color: colors[index] }), ...lines.map(line => text(line))] },
+              ];
+            }) },
+        },
+      };
     }
 
     function renderCashierBreakdown(view, coverage) {
       const heading = document.createElement('h4');
       heading.textContent = 'กระทบยอดส่งเงิน';
       view.append(heading);
-      for (const text of cashierReportLines(coverage)) {
-        const line = document.createElement('p');
-        line.textContent = text;
-        view.append(line);
-      }
       if (!coverage.handover) {
         const notice = document.createElement('p');
         notice.textContent = 'ยอดแยกวิธีรับ–จ่ายยังไม่พร้อม';
@@ -2289,7 +2312,6 @@
       }
       if (coverage.handover) {
         const snapshot = dailyCoverageSnapshot;
-        const h = coverage.handover;
         const summary = document.createElement('label');
         summary.textContent = 'ข้อความสรุปสำหรับกลุ่มหุ้นส่วน';
         const preview = document.createElement('textarea');
@@ -2297,20 +2319,20 @@
         preview.rows = 8;
         preview.readOnly = true;
         const updateSummary = () => {
-          preview.value = partnerSummaryText(snapshot.day, coverage, snapshot.countedCash);
+          preview.value = partnerSummaryText(snapshot);
         };
         updateSummary();
         summary.append(preview);
         const share = document.createElement('button');
         share.type = 'button';
         share.className = 'btn btn-outline';
-        share.textContent = 'แชร์ข้อความให้กลุ่มหุ้นส่วนใน LINE';
+        share.textContent = 'แชร์รายงาน Flex ให้กลุ่มหุ้นส่วนใน LINE';
         share.onclick = async () => {
           if (dailyCoverageSnapshot !== snapshot || document.getElementById('repDateSelector').value !== snapshot.day) return;
           share.disabled = true;
           try {
             if (liff.isApiAvailable('shareTargetPicker')) {
-              try { await liff.shareTargetPicker([{ type: 'text', text: preview.value }]); return; }
+              try { await liff.shareTargetPicker([cashierSummaryFlex(snapshot)]); return; }
               catch { /* Select the visible report for manual copying. */ }
             }
             preview.focus();
@@ -2320,24 +2342,34 @@
             share.disabled = false;
           }
         };
-        const field = document.createElement('label');
-        field.textContent = 'เงินสดนับจริงสำหรับส่ง (หลังแยกเงินทอน)';
-        const input = document.createElement('input');
-        input.type = 'number';
-        input.min = '0';
-        input.step = '0.01';
-        input.inputMode = 'decimal';
-        input.className = 'form-control';
-        field.append(input);
-        const result = document.createElement('p');
-        input.addEventListener('input', () => {
-          dailyCoverageSnapshot.countedCash = input.value !== '' && input.validity.valid ? Number(input.value) : null;
-          result.textContent = dailyCoverageSnapshot.countedCash == null ? '' :
-            'ผลต่างจากเงินสดสุทธิที่ระบุวิธีแล้ว ' + tableMoney(Math.round(
-              (dailyCoverageSnapshot.countedCash - Number(h.cash_in) + Number(h.cash_out)) * 100) / 100);
-        });
-        input.addEventListener('input', updateSummary);
-        view.append(field, result, summary, share);
+        const fields = [
+          ['cashFloat', 'เงินสำรองเปิดวัน'],
+          ['cashAdded', 'เงินสดที่ร้านเติมลิ้นชักเพิ่มระหว่างวัน'],
+          ['cashReturned', 'เงินสดที่ส่งคืนร้านแล้วระหว่างวัน'],
+          ['advanceRepaid', 'เงินสำรองส่วนตัวที่คืนแคชเชียร์จากลิ้นชักแล้ว'],
+          ['countedCash', 'เงินสดนับจริงทั้งหมดตอนปิดวัน'],
+        ];
+        for (const [key, label] of fields) {
+          const field = document.createElement('label');
+          field.style.display = 'block';
+          field.textContent = label;
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.min = '0';
+          input.max = '999999999';
+          input.step = '0.01';
+          input.inputMode = 'decimal';
+          input.className = 'form-control';
+          input.value = snapshot[key] ?? '';
+          input.addEventListener('input', () => {
+            snapshot[key] = input.value !== '' && input.validity.valid ? Number(input.value)
+              : ['cashFloat','countedCash'].includes(key) ? null : 0;
+            updateSummary();
+          });
+          field.append(input);
+          view.append(field);
+        }
+        view.append(summary, share);
       }
       if (!coverage.rounds?.length) return;
       const table = document.createElement('table');
@@ -2375,7 +2407,7 @@
         if (!isCurrent()) return;
         if (!coverage?.channels?.wallet || !coverage?.channels?.table) throw new Error('COVERAGE_REPORT_FORMAT');
         view.replaceChildren();
-        dailyCoverageSnapshot = { day, coverage, countedCash: null };
+        dailyCoverageSnapshot = { day, coverage, cashFloat: null, cashAdded: 0, cashReturned: 0, advanceRepaid: 0, countedCash: null };
         renderCashierBreakdown(view, coverage);
         if (!coverage.settled_bills) {
           const empty = document.createElement('p');
@@ -2712,12 +2744,10 @@
           table.parentElement.style.overflowX = '';
         });
         if (id === 'dailyCoverageReport') {
-          const counted = document.createElement('p');
-          const handover = snapshot.coverage.handover;
-          counted.textContent = 'เงินสดนับจริง ' + (snapshot.countedCash == null ? 'ยังไม่ได้กรอก' :
-            tableMoney(snapshot.countedCash) + ' · ผลต่างจากเงินสดสุทธิ ' + tableMoney(
-              Math.round((snapshot.countedCash - Number(handover.cash_in) + Number(handover.cash_out)) * 100) / 100));
-          content.prepend(counted);
+          const handover = document.createElement('p');
+          handover.style.whiteSpace = 'pre-line';
+          handover.textContent = partnerSummaryText(snapshot);
+          content.prepend(handover);
         }
         if (!content.children.length) {
           const notice = document.createElement('p');
@@ -2936,30 +2966,11 @@
         const report = cachedReportData;
         if (!day || report.day !== day || !report.cashRows) return alert('กรุณารอให้รายงานของวันที่เลือกโหลดเสร็จ');
         const snapshot = dailyCoverageSnapshot?.day === day ? dailyCoverageSnapshot : null;
-        const { coverage, countedCash } = snapshot ?? {};
-        const text = [
-          'รายงาน ' + (adminShopName || currentShopId) + ' · ' + day,
-          'จบ ' + report.roundTotal + ' รอบ · คู่ ' + report.roundEven + ' · คี่ ' + report.roundOdd,
-          'ยอดลง ' + tableMoney(report.grossBet) + ' · ยอดจ่ายตามผล ' + tableMoney(report.payout),
-          ...(coverage ? cashierReportLines(coverage) : []),
-          ...(coverage?.handover ? [] : ['ยอดรับ–จ่ายแยกวิธีไม่พร้อม กรุณากระทบเงินสดและบัญชีธนาคารก่อนส่งเงิน']),
-          ...(countedCash == null ? [] : [
-            'เงินสดนับจริง ' + tableMoney(countedCash) + ' · ผลต่าง ' + tableMoney(Math.round(
-              (countedCash - Number(coverage.handover.cash_in) + Number(coverage.handover.cash_out)) * 100) / 100),
-          ]),
-          ...(coverage?.rounds?.length ? ['แต่ละรอบ · ยอดเล่น / ค่าน้ำสุทธิ', ...coverage.rounds.map(row =>
-            row.round_id + ' · Wallet ' + tableMoney(row.wallet_stake) + ' / ' + tableMoney(row.wallet_fee)
-            + ' · โต๊ะ ' + tableMoney(row.table_stake) + ' / ' + tableMoney(row.table_fee))] : []),
-        ].join('\n');
-        const messages = [];
-        for (const line of text.split('\n')) {
-          const last = messages.at(-1);
-          if (last && last.text.length + line.length + 1 <= 4500) last.text += '\n' + line;
-          else messages.push({ type: 'text', text: line });
-        }
-        if (messages.length <= 5 && liff.isApiAvailable('shareTargetPicker')) {
+        if (!snapshot?.coverage.handover) return alert('กรุณารอให้ข้อมูลกระทบยอดโหลดเสร็จ');
+        const text = partnerSummaryText(snapshot);
+        if (liff.isApiAvailable('shareTargetPicker')) {
           button.disabled = true;
-          try { await liff.shareTargetPicker(messages); }
+          try { await liff.shareTargetPicker([cashierSummaryFlex(snapshot)]); }
           catch { prompt('คัดลอกรายงานเพื่อส่งใน LINE', text); }
           finally { button.disabled = false; }
         } else prompt('คัดลอกรายงานเพื่อส่งใน LINE', text);
@@ -2968,11 +2979,16 @@
       const title = memberId ? 'รายละเอียด ' + label + ' ของ ' + formatMemberCode(currentShopId, memberId)
         : kind ? 'สรุปยอดคงเหลือ ' + label + ' ทุกบัญชี' : 'รายงานประจำวันที่บัญชี ' + day;
       if (!day || button.disabled || !confirm('ส่ง' + title + ' ไปยัง ' + (partnerReportGroupName || 'กลุ่ม LINE หุ้นส่วน') + ' ใช่ไหม')) return;
-      const key = currentShopId + '/' + day + '/' + (kind || 'wallet') + '/' + (memberId || (kind ? 'summary' : 'daily'));
+      const snapshot = dailyCoverageSnapshot?.day === day ? dailyCoverageSnapshot : null;
+      const handover = !memberId && !kind && snapshot?.cashFloat != null ? {
+        cashFloat: snapshot.cashFloat, cashAdded: snapshot.cashAdded, cashReturned: snapshot.cashReturned,
+        advanceRepaid: snapshot.advanceRepaid, countedCash: snapshot.countedCash,
+      } : undefined;
+      const key = JSON.stringify([currentShopId, day, kind, memberId, handover]);
       if (!cashReportDeliveries.has(key)) cashReportDeliveries.set(key, crypto.randomUUID());
       button.disabled = true;
       try {
-        await _supabase.sendTableCashReport(day, cashReportDeliveries.get(key), memberId, kind);
+        await _supabase.sendTableCashReport(day, cashReportDeliveries.get(key), memberId, kind, handover);
         cashReportDeliveries.delete(key);
         alert('LINE รับคำขอส่งรายงานเข้ากลุ่มหุ้นส่วนแล้ว');
       } catch (error) {

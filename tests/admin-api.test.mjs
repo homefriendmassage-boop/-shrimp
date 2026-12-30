@@ -586,8 +586,10 @@ test('daily report sends only to the configured partner group', async () => {
           accounts: [{ member_id: 'M0001', balance: 5000, role: 'Promoter', status: 'Active',
             movements: [], slips: [] }] } };
       }
-      assert(['daily_group_finance_report','daily_round_coverage_report'].includes(name));
-      if (name === 'daily_round_coverage_report') return { data:{ settled_bills:0 } };
+      assert(['daily_group_finance_report','daily_round_coverage_report','daily_cashier_wallet_summary'].includes(name));
+      if (name === 'daily_cashier_wallet_summary') return { data:{ available:400, held:600, held_day:600, credited:1000, paid:0, bonus:20 } };
+      if (name === 'daily_round_coverage_report') return { data:{ settled_bills:0, total_net_fee:3062,
+        handover:{ cash_in:15500, cash_out:18540, staff_advance:0, transfer_in:5000 } } };
       assert.deepEqual(args,{ p_shop:'SHOP_001', p_day:'2026-11-13' });
       return { data:{ customer_wallet_liability:500, wallet_as_of:'2026-11-13T13:00:00Z' } };
     },
@@ -597,7 +599,9 @@ test('daily report sends only to the configured partner group', async () => {
     sent.push(JSON.parse(options.body));
     return new Response();
   } });
-  const send = () => handler(request({ action:'table_send_cash_report',day:'2026-11-13',delivery_id:'97b30417-a83c-4825-97da-16132977b4b3' }));
+  const send = () => handler(request({ action:'table_send_cash_report',day:'2026-11-13',
+    delivery_id:'97b30417-a83c-4825-97da-16132977b4b3',
+    handover:{ cashFloat:10000, cashAdded:8000, cashReturned:0, advanceRepaid:0, countedCash:14960 } }));
   assert.equal((await send()).status,409);
   shop.partner_group_id = partner;
   assert.equal((await (await send()).json()).recipient_type,'partner_group');
@@ -605,6 +609,7 @@ test('daily report sends only to the configured partner group', async () => {
   assert.equal((await handler(request({ action:'table_send_cash_report',day:'2026-11-13',
     member_id:'M0001',delivery_id:'97b30417-a83c-4825-97da-16132977b4b3' }))).status,200);
   assert.match(JSON.stringify(sent[0]), /SHOP001-M0001/);
+  for (const amount of ['14,960', '3,062', '11,898']) assert.match(JSON.stringify(sent[0]), new RegExp(amount));
   assert.match(JSON.stringify(sent[0]), /ยอดเครดิตคงเหลือ ณ เวลาส่งรายงาน/);
   assert.match(JSON.stringify(sent[1]), /รายละเอียด Wallet SHOP001-M0001/);
   shop.partner_group_id = 'invalid';

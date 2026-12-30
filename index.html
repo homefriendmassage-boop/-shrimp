@@ -252,6 +252,7 @@
       <div class="header-box" style="text-align: right; display: flex; flex-direction: column; justify-content: center;">
         <div class="label" id="creditLabel">Wallet ส่วนตัว</div>
         <div class="value val-green" id="creditDisplay">฿0</div>
+        <small id="playerWalletPending" hidden></small>
         <small id="bonusWalletBalance" hidden></small>
         <small id="playerTableRound" hidden></small>
         <small id="playerSyncStatus" role="status" style="display:block;color:var(--text-muted)"></small>
@@ -1045,7 +1046,7 @@
 
         document.getElementById('memberIdDisplay').textContent = formatMemberCode(currentShopId, memberId);
         document.getElementById('tableDisplay').textContent = currentDisplayName || 'บัญชีส่วนตัว';
-        document.getElementById('creditDisplay').textContent = `฿${(user.credit_balance || 0).toLocaleString()}`;
+        document.getElementById('creditDisplay').textContent = '—';
         displayBonusWallet(user.commission_balance);
         if (currentUserRole === 'Backer') document.getElementById('btnBackerMenu').style.display = 'block';
         if (currentUserRole === 'Promoter') document.getElementById('btnPromoterMenu').style.display = 'block';
@@ -1095,6 +1096,7 @@
       document.getElementById('creditLabel').textContent = mode === 'table' ? 'ยอดเงินสดของโต๊ะ' : 'Wallet ส่วนตัว';
       document.getElementById('playerWalletAction').hidden = mode === 'table';
       document.getElementById('playerTableRound').hidden = true;
+      document.getElementById('playerWalletPending').hidden = true;
       document.getElementById('creditDisplay').textContent = '—';
       document.getElementById('modeTable').classList.remove('active');
       document.getElementById('modePrivate').classList.remove('active');
@@ -1388,6 +1390,11 @@
       document.getElementById('creditDisplay').textContent = !tableMode || credit == null ? amount
         : Number(credit) < 0 ? 'ต้องจ่ายร้าน ' + amount
         : Number(credit) > 0 ? 'ร้านต้องจ่าย ' + amount : 'เคลียร์แล้ว';
+      const pending = document.getElementById('playerWalletPending');
+      const showWallet = !tableMode && snapshot.wallet_pending != null;
+      if (showWallet) document.getElementById('creditLabel').textContent = 'Wallet ใช้ได้';
+      pending.hidden = !showWallet;
+      pending.textContent = showWallet ? 'รอโอน ฿' + Number(snapshot.wallet_pending).toLocaleString('th-TH') : '';
       const tableRoundLine = document.getElementById('playerTableRound');
       tableRoundLine.hidden = !tableMode || snapshot.table_round_total == null;
       tableRoundLine.textContent = tableRoundLine.hidden ? '' : 'ยอดลงรอบนี้ ฿' + Number(snapshot.table_round_total).toLocaleString('th-TH');
