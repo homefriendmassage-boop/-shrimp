@@ -87,50 +87,6 @@ function createTablePaymentsUi({ config, shopId, ledgerChanged, loadEndedRoundsF
     }
   }
 
-  const qrTestDialog = document.getElementById('tablePaymentQrTestDialog');
-  const qrTestForm = document.getElementById('tablePaymentQrTestForm');
-  const qrTestAmount = document.getElementById('tablePaymentQrTestAmount');
-  const qrTestStatus = document.getElementById('tablePaymentQrTestStatus');
-  const qrTestImage = document.getElementById('tablePaymentQrTestImage');
-  const qrTestSubmit = qrTestForm.querySelector('button[type="submit"]');
-  let qrTestRequest = 0;
-  document.getElementById('tablePaymentQrTestOpen').onclick = () => {
-    qrTestDialog.showModal();
-  };
-  function clearQrTest() {
-    qrTestRequest++;
-    qrTestSubmit.disabled = false;
-    qrTestImage.replaceChildren();
-    qrTestImage.hidden = true;
-    qrTestStatus.textContent = '';
-  }
-  qrTestAmount.addEventListener('input', clearQrTest);
-  qrTestDialog.addEventListener('close', clearQrTest);
-  qrTestForm.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (qrTestSubmit.disabled || !qrTestForm.reportValidity()) return;
-    clearQrTest();
-    const sequence = qrTestRequest;
-    const amount = cents(qrTestAmount.value);
-    qrTestSubmit.disabled = true;
-    qrTestStatus.textContent = 'กำลังอ่านพร้อมเพย์ของร้าน…';
-    try {
-      const { profile } = await request('setup');
-      if (sequence !== qrTestRequest || !qrTestDialog.open) return;
-      if (!profile?.promptpay) {
-        qrTestStatus.textContent = 'ร้านยังไม่ได้ตั้งเลขพร้อมเพย์สำหรับรับชำระ';
-        return;
-      }
-      qrTestStatus.textContent = showPromptPayQr(qrTestImage, profile.promptpay, String(amount / 100))
-        ? 'พร้อมเพย์ของร้าน · ' + (profile.account_name ? profile.account_name + ' · ' : '') + baht(amount)
-        : 'สร้าง QR ไม่สำเร็จ กรุณาตรวจเลขพร้อมเพย์ที่ตั้งไว้';
-    } catch (error) {
-      if (sequence === qrTestRequest && qrTestDialog.open) qrTestStatus.textContent = message(error);
-    } finally {
-      if (sequence === qrTestRequest) qrTestSubmit.disabled = false;
-    }
-  });
-
   async function openPayment({ parent, desk, direction, amount, candidates, preferredRound, preferredMethod }) {
     if (dialog.open || opening) return;
     opening = true;
