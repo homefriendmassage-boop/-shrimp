@@ -1334,7 +1334,6 @@
           if (currentUserRole === 'Cashier') {
             document.body.classList.add('cashier-workspace');
             document.getElementById('opProfile').textContent = 'แคชเชียร์บ่อ';
-            document.getElementById('sendCashReport').textContent = 'แชร์รายงานใน LINE';
             document.getElementById('membershipSummaryStatus').closest('section').hidden = true;
             for (const id of ['tabControl','tabPending','cardCreditManage','cardUserManage','cardSettings',
               'cardCancelBet','cardLiveBets']) {
@@ -2326,7 +2325,7 @@
         const share = document.createElement('button');
         share.type = 'button';
         share.className = 'btn btn-outline';
-        share.textContent = 'แชร์รายงาน Flex ให้กลุ่มหุ้นส่วนใน LINE';
+        share.textContent = 'แชร์รายงาน Flex · เลือกแชต LINE';
         share.onclick = async () => {
           if (dailyCoverageSnapshot !== snapshot || document.getElementById('repDateSelector').value !== snapshot.day) return;
           share.disabled = true;
@@ -2962,19 +2961,8 @@
     async function sendReportToLine(memberId, button = document.getElementById('sendCashReport'), kind) {
       const day = document.getElementById('repDateSelector').value;
       const label = kind === 'bonus' ? 'โบนัส Promoter' : 'Wallet';
-      if (currentUserRole === 'Cashier') {
-        const report = cachedReportData;
-        if (!day || report.day !== day || !report.cashRows) return alert('กรุณารอให้รายงานของวันที่เลือกโหลดเสร็จ');
-        const snapshot = dailyCoverageSnapshot?.day === day ? dailyCoverageSnapshot : null;
-        if (!snapshot?.coverage.handover) return alert('กรุณารอให้ข้อมูลกระทบยอดโหลดเสร็จ');
-        const text = partnerSummaryText(snapshot);
-        if (liff.isApiAvailable('shareTargetPicker')) {
-          button.disabled = true;
-          try { await liff.shareTargetPicker([cashierSummaryFlex(snapshot)]); }
-          catch { prompt('คัดลอกรายงานเพื่อส่งใน LINE', text); }
-          finally { button.disabled = false; }
-        } else prompt('คัดลอกรายงานเพื่อส่งใน LINE', text);
-        return;
+      if (currentUserRole === 'Cashier' && dailyCoverageSnapshot?.day !== day) {
+        return alert('กรุณารอให้ข้อมูลกระทบยอดของวันที่เลือกโหลดเสร็จ');
       }
       const title = memberId ? 'รายละเอียด ' + label + ' ของ ' + formatMemberCode(currentShopId, memberId)
         : kind ? 'สรุปยอดคงเหลือ ' + label + ' ทุกบัญชี' : 'รายงานประจำวันที่บัญชี ' + day;
