@@ -310,6 +310,7 @@
 
     <!-- หน้าหลัก: แทงกุ้ง -->
     <div id="bettingView" class="hidden">
+      <p id="playerTableAccessStatus" class="round-info" role="status" hidden></p>
       <div class="mode-selector">
         <div class="mode-btn" id="modeTable" onclick="setMode('table')">เล่นแบบลงโต๊ะ</div>
         <div class="mode-btn active" id="modePrivate" onclick="setMode('private')">เล่นส่วนตัว</div>
@@ -1083,6 +1084,13 @@
         return;
       }
       playMode = mode;
+      isRoundOpen = false;
+      lockBettingUI(true);
+      const access = document.getElementById('playerTableAccessStatus');
+      access.hidden = mode !== 'table';
+      access.textContent = cashTableQr?.table_day === shopAccountingDay()
+        ? 'กำลังตรวจสิทธิ์ลงยอดโต๊ะ…' : 'กรุณาสแกน QR โต๊ะเงินสดของวันบัญชีนี้';
+
       document.getElementById('creditLabel').textContent = mode === 'table' ? 'ยอดเงินสดของโต๊ะ' : 'Wallet ส่วนตัว';
       document.getElementById('playerWalletAction').hidden = mode === 'table';
       document.getElementById('playerTableRound').hidden = true;
@@ -1427,6 +1435,8 @@
       GUEST_BILL_REQUIRED: 'แจ้งพนักงานให้จับคู่ LINE กับบิลของคุณก่อนลงยอด',
       TABLE_QR_INVALID: 'QR โต๊ะนี้เปลี่ยนแล้ว กรุณาขอ QR ใบใหม่',
       TABLE_QR_EXPIRED: 'QR โต๊ะหมดอายุแล้ว กรุณาขอ QR ใบใหม่',
+      TABLE_CLOSED: 'โต๊ะนี้ปิดรับยอด กรุณาติดต่อพนักงาน',
+      PLAN_TABLES_REQUIRED: 'ร้านนี้ยังไม่เปิดใช้งานการลงยอดผ่าน QR โต๊ะ',
     };
 
     async function fetchDashboard() {
@@ -1435,7 +1445,9 @@
       if (liveRequest) { refreshAfterRequest = true; return; }
       liveRequest = true;
       const sync = document.getElementById('playerSyncStatus');
-      const table = playMode === 'table' && cashTableQr?.table_day === shopAccountingDay() ? userTableNo : null;
+      const mode = playMode;
+      const table = mode === 'table' && cashTableQr?.table_day === shopAccountingDay() ? userTableNo : null;
+      const access = document.getElementById('playerTableAccessStatus');
       let delay = 2000;
       try {
         const { snapshot } = await readPlayerProfile('player_state', {
@@ -1443,9 +1455,19 @@
           include_results: !document.getElementById('statsView').classList.contains('hidden')
         });
         if (!snapshot) throw new Error('PLAYER_STATE_UNAVAILABLE');
+        if (mode !== playMode) return;
         renderLiveSnapshot(snapshot, table);
-        sync.textContent = snapshot.table_error ? (playerTableMessages[snapshot.table_error] || '') : '';
+        sync.textContent = '';
+        if (mode === 'table') {
+          access.hidden = false;
+          access.textContent = !table ? 'กรุณาสแกน QR โต๊ะเงินสดของวันบัญชีนี้'
+            : playerTableMessages[snapshot.table_error] || (snapshot.table_open === true
+              ? 'ตรวจสอบ QR และสิทธิ์ลงยอดโต๊ะแล้ว'
+              : 'โต๊ะนี้ยังไม่พร้อมรับยอด กรุณาติดต่อพนักงาน');
+        }
       } catch (error) {
+        if (mode !== playMode) return;
+        if (mode === 'table') access.textContent = 'ตรวจสิทธิ์โต๊ะยังไม่สำเร็จ กรุณารอสักครู่';
         isRoundOpen = false;
         targetEndTimeMs = 0;
         lockBettingUI(true);
