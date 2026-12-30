@@ -302,7 +302,6 @@ export function dailyFinanceFlex(day, shopName, data, preparedBy) {
   const money = amount => '฿' + Number(amount).toLocaleString('th-TH', { maximumFractionDigits: 2 });
   const signedMoney = amount => (amount < 0 ? '−' : amount > 0 ? '+' : '') + money(Math.abs(amount));
   const movementColor = amount => amount < 0 ? color.red : amount > 0 ? color.green : color.white;
-  const count = (value, unit) => Number(value).toLocaleString('th-TH') + ' ' + unit;
   const text = (value, extra = {}) => ({ type: 'text', text: String(value), wrap: true, color: color.white, size: 'sm', ...extra });
   const row = (label, value, valueColor = color.white, emphasis = false) => ({
     type: 'box', layout: 'horizontal', spacing: 'sm', contents: [
@@ -315,125 +314,67 @@ export function dailyFinanceFlex(day, shopName, data, preparedBy) {
       text(title, { weight: 'bold', color: color.blue, size: 'md' }), ...rows,
     ],
   });
-  const snapshot = new Date(data.wallet_as_of).toLocaleString('th-TH', {
-    timeZone: 'Asia/Bangkok', dateStyle: 'medium', timeStyle: 'short',
-  });
-  const margin = Number(data.settled_stake) - Number(data.payout) - Number(data.pnl);
-  const referral = Number(data.referral_commission ?? 0);
-  const bonusFee = Number(data.bonus_fee_revenue ?? 0);
-  const netCash = Number(data.cash_in) - Number(data.cash_out);
-  const title = 'รายงานสรุปยอดประจำวัน';
-  const sections = [
-    section('กำไรค่าน้ำ', [
-      row('ยอดเล่นที่ตัดผล', money(data.settled_stake)),
-      row('จ่ายผู้ชนะ', signedMoney(-Number(data.payout)), movementColor(-Number(data.payout))),
-      row('ผลสุทธิผู้รับจบ', signedMoney(-Number(data.pnl)), movementColor(-Number(data.pnl))),
-      row(data.coverage?.settled_bills ? 'ผลสุทธิรวมก่อนค่าแนะนำและค่าใช้จ่าย' : 'ค่าน้ำสุทธิก่อนค่าคอมและค่าใช้จ่าย', signedMoney(margin), movementColor(margin)),
-      row('ค่าแนะนำที่เข้าโบนัส', signedMoney(-referral), movementColor(-referral)),
-      row(data.coverage?.settled_bills ? 'ผลสุทธิรวมหลังหักค่าแนะนำ' : 'ค่าน้ำหลังหักค่าแนะนำ ก่อนค่าใช้จ่าย', signedMoney(margin - referral), movementColor(margin - referral), true),
-    ]),
-    section('การเงินบ่อ', [
-      row('รับชำระโต๊ะทุกวิธี', signedMoney(Number(data.cash_in)), color.green),
-      row('จ่ายให้โต๊ะทุกวิธี', signedMoney(-Number(data.cash_out)), color.red),
-      row('ค่าบริการถอนโบนัส (รายได้ร้าน)', signedMoney(bonusFee), movementColor(bonusFee)),
-      row('โอนจ่ายโบนัส', money(data.bonus_withdrawn ?? 0)),
-      row('ยอดชำระโต๊ะสุทธิทุกวิธี', signedMoney(netCash), movementColor(netCash), true),
-      row('เพิ่มเครดิตสมาชิก', signedMoney(Number(data.credit_in)), color.green),
-      row('ลดเครดิตสมาชิก', signedMoney(-Number(data.credit_out)), color.red),
-      row('เพิ่ม / ลดเครดิตโต๊ะเดิม', money(data.table_credit_in) + ' / ' + money(data.table_credit_out)),
-    ]),
-    section('ยอดเครดิตคงเหลือ ณ เวลาส่งรายงาน', [
-      row('เครดิตลูกค้าคงเหลือ (หนี้สินร้าน)', money(data.customer_wallet_liability), color.amber, true),
-      row('โบนัสลูกค้าคงเหลือ (หนี้สินร้าน)', money(data.bonus_wallet_liability ?? 0), color.amber),
-      text('ยอดปัจจุบัน ณ ' + snapshot + ' น.', { color: color.muted, size: 'xs' }),
-      ...(data.wallet_count == null ? [] : [
-        row('บัญชีที่มีเครดิต', count(data.wallet_count, 'บัญชี')),
-        ...(data.wallet_codes?.length ? [text('รหัสสมาชิก: ' + data.wallet_codes.join(', '), { size: 'xs' })] : []),
-        ...(data.wallet_count > (data.wallet_codes?.length ?? 0) ? [text('ดูรายชื่อที่เหลือในเมนูดูที่มายอด Wallet', { size: 'xs' })] : []),
-      ]),
-    ]),
-    section('สถิติยอดออนไลน์', [
-      row('ยอดเล่นส่วนตัวที่ตัดผล', money(data.online_stake)),
-      row('ยอดจ่ายผู้ชนะ', money(data.online_payout)),
-      row('จำนวนบิลที่ตัดผล', count(data.online_bills, 'บิล')),
-    ]),
-    section('สถิติบนโต๊ะ', [
-      row('ยอดเล่นบนโต๊ะที่ตัดผล', money(data.table_stake)),
-      row('ในนั้นเป็นโต๊ะเงินสด', money(data.cash_stake)),
-      row('ยอดจ่ายผู้ชนะ', money(data.table_payout)),
-      row('จำนวนบิลที่ตัดผล', count(data.table_bills, 'บิล')),
-    ]),
-    section('สถิติรอบ', [
-      row('เปิดทั้งหมด', count(data.rounds, 'รอบ')),
-      row('ตัดผลแล้ว', count(data.ended, 'รอบ')),
-      row('ออกคู่', count(data.even, 'รอบ'), color.blue),
-      row('ออกคี่', count(data.odd, 'รอบ'), color.red),
-      row('บิลรอตัดผล', count(data.pending, 'บิล'), color.amber),
-      row('ยอดบิลยกเลิก', money(data.cancelled)),
-    ]),
-  ];
-  const handover = data.coverage?.handover;
-  if (handover) {
-    const cash = Number(handover.cash_in) - Number(handover.cash_out);
-    sections.push(section('กระทบยอดส่งเงิน', [
-      row('รับสด / จ่ายสดที่ระบุวิธี', money(handover.cash_in) + ' / ' + money(handover.cash_out)),
-      row('เงินสดสุทธิที่ระบุวิธี', signedMoney(cash), movementColor(cash), true),
-      row('โอนรับโต๊ะ / โอนจ่ายโต๊ะ', money(handover.transfer_in) + ' / ' + money(handover.transfer_out)),
-      row('พนักงานสำรองจ่าย', money(handover.staff_advance)),
-      row('เติม Wallet ผ่านสลิปอัตโนมัติ', money(handover.verified_wallet_topups)),
-      row('รับ / จ่ายที่ไม่ระบุวิธี', money(handover.unknown_in) + ' / ' + money(handover.unknown_out), color.amber),
-    ]));
+  const moneyRow = (label, value, emphasis = false) => {
+    const amount = Number(value);
+    return Number.isFinite(amount) && amount !== 0
+      ? row(label, amount < 0 ? signedMoney(amount) : money(amount), movementColor(amount), emphasis) : null;
+  };
+  const title = 'สรุปปิดยอดแคชเชียร์';
+  const sections = [];
+  const addSection = (heading, entries) => {
+    const rows = entries.filter(Boolean);
+    if (rows.length) sections.push(section(heading, rows));
+  };
+  const coverage = data.coverage;
+  const h = coverage?.handover;
+  const closing = data.closing_cash;
+  if (h) {
+    const cents = value => Math.round(Number(value ?? 0) * 100);
+    const expected = closing ? cents(closing.cashFloat) + cents(closing.cashAdded) + cents(h.cash_in)
+      - cents(h.cash_out) - cents(closing.cashReturned) - cents(closing.advanceRepaid) : null;
+    const observed = closing?.countedCash;
+    const send = closing ? Math.max(0, observed == null ? expected : cents(observed)) : 0;
+    const fee = Math.max(0, cents(coverage.total_net_fee));
+    const feeCash = Math.min(fee, send);
+    addSection('ยอดส่งเงินสด', [
+      ...(closing ? [
+        moneyRow(observed == null ? 'เงินสดที่ควรส่งคืนร้าน' : 'เงินสดนับจริงสำหรับส่งคืน', send / 100, true),
+        moneyRow('แยกส่งบัญชีค่าน้ำ', feeCash / 100),
+        moneyRow('ส่งคืนร้านส่วนที่เหลือ', (send - feeCash) / 100),
+        moneyRow('ร้านต้องเติมเข้าบัญชีค่าน้ำ', (fee - feeCash) / 100),
+        moneyRow('ร้านต้องคืนแคชเชียร์ที่สำรองเอง', Math.max(0, cents(h.staff_advance) - cents(closing.advanceRepaid)) / 100),
+        moneyRow('เงินสำรองเปิดวัน', closing.cashFloat),
+        moneyRow('เติมลิ้นชักระหว่างวัน', closing.cashAdded),
+        moneyRow('ส่งคืนร้านแล้วระหว่างวัน', closing.cashReturned),
+        moneyRow('คืนเงินสำรองจ่ายจากลิ้นชักแล้ว', closing.advanceRepaid),
+        expected < 0 ? moneyRow('เงินสดตามรายการติดลบ', expected / 100) : null,
+        observed == null ? null : moneyRow('ผลต่างจากเงินสดที่ควรเหลือ', (cents(observed) - expected) / 100),
+      ] : [text('ยังไม่ได้กรอกเงินสำรองเปิดวัน', { color: color.amber })]),
+      moneyRow('รับสดจากลูกค้า', h.cash_in),
+      moneyRow('จ่ายสดให้ลูกค้า', h.cash_out),
+    ]);
   }
   const wallet = data.wallet_summary;
-  const closing = data.closing_cash;
-  if (handover) {
-    const toCents = value => Math.round(Number(value) * 100);
-    const observedCash = closing?.countedCash;
-    const expected = closing ? toCents(closing.cashFloat) + toCents(closing.cashAdded) + toCents(handover.cash_in)
-      - toCents(handover.cash_out) - toCents(closing.cashReturned) - toCents(closing.advanceRepaid) : null;
-    const send = Math.max(0, observedCash == null ? expected : toCents(observedCash));
-    const fee = Math.max(0, toCents(data.coverage.total_net_fee));
-    const feeCash = Math.min(fee, send);
-    sections.unshift(section('ปิดยอดแคชเชียร์', [
-      ...(closing ? [
-        row(observedCash == null ? 'เงินสดที่ควรส่งคืนร้าน' : 'เงินสดนับจริงสำหรับส่งคืน', money(send / 100), color.green, true),
-        row('ส่งเข้าบัญชีค่าน้ำ', money(feeCash / 100)),
-        row('เงินสดส่วนที่เหลือส่งคืนร้าน', money((send - feeCash) / 100)),
-        row('ร้านต้องเติมเข้าบัญชีค่าน้ำ', money((fee - feeCash) / 100)),
-        row('ร้านต้องคืนแคชเชียร์ที่สำรองเอง', money(Math.max(0, toCents(handover.staff_advance) - toCents(closing.advanceRepaid)) / 100)),
-        row('เงินสำรองเปิดวัน / เติมระหว่างวัน', money(closing.cashFloat) + ' / ' + money(closing.cashAdded)),
-        row('คืนร้านแล้ว / คืนเงินสำรองจากลิ้นชัก', money(closing.cashReturned) + ' / ' + money(closing.advanceRepaid)),
-        ...(observedCash == null ? [] : [row('ผลต่างจากเงินสดที่ควรเหลือ', signedMoney((toCents(observedCash) - expected) / 100))]),
-        ...(expected < 0 ? [row('เงินสดตามรายการติดลบ', money(-expected / 100), color.amber)] : []),
-      ] : [text('ยังไม่ได้กรอกเงินสำรองเปิดวัน', { color: color.amber })]),
-      row('ลูกค้าโอนชำระโต๊ะเข้าบัญชีร้าน', money(handover.transfer_in)),
-    ]));
-  }
-  if (wallet) sections.splice(handover ? 1 : 0, 0, section('Wallet และโบนัส', [
-    row('เครดิต Wallet เพิ่ม / ถอนจ่ายวันนี้', money(wallet.credited) + ' / ' + money(wallet.paid)),
-    row('ถอนรอจ่ายวันนี้ / สะสม', money(wallet.held_day) + ' / ' + money(wallet.held)),
-    row('Wallet ใช้ได้รวมล่าสุด', money(wallet.available)),
-    row('โบนัสคงเหลือรวมล่าสุด', money(wallet.bonus)),
-  ]));
-  if (Number(data.unclassified_bills) > 0) {
-    sections[(handover ? 1 : 0) + (wallet ? 1 : 0) + 5].contents.push(row('บิลเดิมที่ไม่ระบุช่องทาง', count(data.unclassified_bills, 'บิล'), color.amber));
-  }
-  if (data.coverage?.settled_bills) {
-    for (const [key, label] of [['wallet','Wallet'], ['table','บนโต๊ะ']]) {
-      const totals = data.coverage.channels[key];
-      sections.push(section('ค่าน้ำ ' + label, [
-        row('ค่าน้ำยอดจับคู่', money(totals.matched_fee)),
-        row('ค่าน้ำรับจบเข้าร้าน', money(totals.coverage_fee)),
-        row('ค่าแนะนำ', signedMoney(-totals.referral)),
-        row('ค่าน้ำสุทธิ', signedMoney(totals.net_fee), movementColor(totals.net_fee), true),
-        row('ยอดที่รับจบรวม', money(totals.recipients.reduce((sum, item) => sum + Number(item.covered), 0))),
-        row('ผลรับจบสุทธิรวม', signedMoney(totals.recipients.reduce((sum, item) => sum + Number(item.pnl), 0))),
-      ]));
-    }
-    sections.push(section('รวมค่าน้ำสุทธิทั้งสองช่องทาง', [
-      row('ตามกติกาใหม่', signedMoney(data.coverage.total_net_fee), movementColor(data.coverage.total_net_fee), true),
-    ]));
-  }
+  addSection('บัญชีร้านและ Wallet', [
+    moneyRow('โอนชำระโต๊ะเข้าร้าน', h?.transfer_in),
+    moneyRow('ร้านโอนจ่ายโต๊ะ', h?.transfer_out),
+    moneyRow('เติม Wallet ผ่านสลิปอัตโนมัติ', h?.verified_wallet_topups),
+    moneyRow('เครดิต Wallet เพิ่มวันนี้', wallet?.credited),
+    moneyRow('ถอนจ่ายวันนี้', wallet?.paid),
+    moneyRow('ถอนรอจ่ายวันนี้', wallet?.held_day),
+    moneyRow('ถอนรอจ่ายสะสม', wallet?.held),
+    moneyRow('Wallet ใช้ได้รวมล่าสุด', wallet?.available),
+    moneyRow('โบนัสคงเหลือรวมล่าสุด', wallet?.bonus),
+    moneyRow('รับเงินที่ยังไม่ระบุวิธี', h?.unknown_in),
+    moneyRow('จ่ายเงินที่ยังไม่ระบุวิธี', h?.unknown_out),
+  ]);
+  addSection('ค่าน้ำสุทธิ', [
+    moneyRow('รวมค่าน้ำสุทธิ', coverage?.total_net_fee, true),
+    moneyRow('ค่าน้ำ Wallet', coverage?.channels?.wallet?.net_fee),
+    moneyRow('ค่าน้ำโต๊ะ', coverage?.channels?.table?.net_fee),
+    moneyRow('ค่าแนะนำเข้าโบนัส', Number(coverage?.channels?.wallet?.referral ?? 0) + Number(coverage?.channels?.table?.referral ?? 0)),
+  ]);
+  if (!sections.length) sections.push(text('ไม่มีรายการในวันที่เลือก'));
   return { type: 'flex', altText: (title + ' · ' + shopName + ' · ' + day).slice(0, 300), contents: {
     type: 'bubble', size: 'mega',
     header: { type: 'box', layout: 'vertical', backgroundColor: '#202433', spacing: 'sm', paddingAll: 'lg', contents: [
@@ -1968,10 +1909,10 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         if (member !== null && (typeof member !== 'string' || !/^M[0-9]{4,19}$/.test(member))) fail('WALLET_AUDIT_INVALID');
         if ((member !== null || kind !== null) && !['Admin','Superadmin'].includes(staff.data.role)) fail('ADMIN_REQUIRED', 403);
         const summary = kind !== null && member === null;
-        const audit = summary || kind === 'bonus'
+        const audit = member === null && !summary ? null : summary || kind === 'bonus'
           ? await db.rpc('read_shop_balance_report', { p_shop: shopId, p_kind: kind, p_member: member, p_offset: 0, p_summary: summary })
           : await db.rpc('read_shop_wallet_audit', { p_shop: shopId, p_member: member });
-        if (audit.error || !audit.data) fail('WALLET_AUDIT_UNAVAILABLE', 503);
+        if (audit && (audit.error || !audit.data)) fail('WALLET_AUDIT_UNAVAILABLE', 503);
         const money = value => '฿' + Number(value).toLocaleString('th-TH', { maximumFractionDigits: 2 });
         const time = value => new Date(value).toLocaleString('th-TH', {
           timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'short',
@@ -2027,39 +1968,14 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
             if (!['cashFloat','cashAdded','cashReturned','advanceRepaid'].every(key => validAmount(closing[key])) ||
                 (closing.countedCash !== null && !validAmount(closing.countedCash))) fail('TABLE_REPORT_UNAVAILABLE', 400);
           }
-          const [result, coverage, wallet] = await Promise.all([
-            db.rpc('daily_group_finance_report', reportArgs), db.rpc('daily_round_coverage_report', reportArgs),
+          const [coverage, wallet] = await Promise.all([
+            db.rpc('daily_round_coverage_report', reportArgs),
             db.rpc('daily_cashier_wallet_summary', reportArgs),
           ]);
-          if (result.error || !result.data || coverage.error) fail('TABLE_REPORT_UNAVAILABLE', 500);
-          const codes = audit.data.accounts.slice(0,15).map(row => formatMemberCode(shopId,row.member_id)).filter(Boolean);
+          if (coverage.error || !coverage.data || wallet.error || !wallet.data) fail('TABLE_REPORT_UNAVAILABLE', 500);
           reports.push(dailyFinanceFlex(input.day, settings.shop_name || shopId, {
-            ...result.data, coverage: coverage.data, closing_cash: closing, wallet_summary: wallet.data ?? null, customer_wallet_liability: audit.data.total,
-            wallet_as_of: audit.data.as_of, wallet_count: audit.data.count, wallet_codes: codes,
+            coverage: coverage.data, closing_cash: closing, wallet_summary: wallet.data,
           }, staff.data.display_name));
-          const rounds = coverage.data?.rounds ?? [];
-          const pageSize = 12;
-          const pages = Math.ceil(rounds.length / pageSize);
-          const text = (value, options = {}) => ({
-            type: 'text', text: value, wrap: true, size: 'sm', color: '#E5E7EB', ...options,
-          });
-          for (let page = 0; page < pages; page++) {
-            const rows = rounds.slice(page * pageSize, (page + 1) * pageSize);
-            reports.push({ type: 'flex', altText: 'ค่าน้ำรายรอบ · ' + input.day + ' · หน้า ' + (page + 1) + '/' + pages,
-              contents: {
-                type: 'bubble', size: 'mega',
-                header: { type: 'box', layout: 'vertical', backgroundColor: '#202433', paddingAll: 'lg', spacing: 'sm',
-                  contents: [text('ยอดเล่น / ค่าน้ำสุทธิรายรอบ', { weight: 'bold', color: '#60A5FA', size: 'lg' }),
-                    text(input.day + ' · หน้า ' + (page + 1) + '/' + pages, { size: 'xs' })] },
-                body: { type: 'box', layout: 'vertical', backgroundColor: '#141720', paddingAll: 'lg', spacing: 'sm',
-                  contents: rows.flatMap((round, index) => [
-                    ...(index ? [{ type: 'separator', color: '#374151' }] : []),
-                    text(round.round_id, { color: '#FBBF24', weight: 'bold' }),
-                    text('Wallet ' + money(round.wallet_stake) + ' / ' + money(round.wallet_fee)
-                      + ' · โต๊ะ ' + money(round.table_stake) + ' / ' + money(round.table_fee)),
-                  ]) },
-              } });
-          }
         }
         for (let i = 0; i < reports.length; i += 5) {
           const retryKey = i === 0 ? input.delivery_id : input.delivery_id.slice(0, 24) +

@@ -547,21 +547,21 @@ test('automatic coverage uses the verified shop and exposes shortfall to the cas
 test('daily report labels cash movements separately from wallet credit and performance', () => {
   return import('data:text/javascript;base64,' + Buffer.from(source).toString('base64')).then(({ dailyFinanceFlex }) => {
     const message = dailyFinanceFlex('2026-11-13', 'บ่อทดสอบ', {
-      settled_stake:500, payout:380, pnl:10, cancelled:50, cash_stake:300, cash_in:210, cash_out:80,
-      customer_wallet_liability:652.5, wallet_as_of:'2026-11-13T13:00:00Z',
-      online_stake:200, online_payout:80, online_bills:2, table_stake:300, table_payout:300, table_bills:3,
-      referral_commission:15, credit_in:900, credit_out:300, table_credit_in:40, table_credit_out:20, rounds:3, ended:2, even:1, odd:1, pending:4,
+      coverage:{ handover:{ cash_in:210, cash_out:0, transfer_in:80 }, total_net_fee:95,
+        channels:{ wallet:{ net_fee:70, referral:15 }, table:{ net_fee:25, referral:0 } } },
+      wallet_summary:{ credited:900, paid:300, available:652.5, held:0, held_day:0, bonus:0 },
     });
     assert.equal(message.type, 'flex');
     assert.match(message.altText, /บ่อทดสอบ/);
     const rows = new Map(message.contents.body.contents.flatMap(item => item.contents ?? []).filter(item => item.layout === 'horizontal')
       .map(item => item.contents.map(cell => cell.text)));
-    assert.equal(rows.get('ค่าน้ำสุทธิก่อนค่าคอมและค่าใช้จ่าย'), '+฿110');
-    assert.equal(rows.get('ค่าแนะนำที่เข้าโบนัส'), '−฿15');
-    assert.equal(rows.get('ค่าน้ำหลังหักค่าแนะนำ ก่อนค่าใช้จ่าย'), '+฿95');
-    assert.equal(rows.get('ยอดชำระโต๊ะสุทธิทุกวิธี'), '+฿130');
-    assert.equal(rows.get('เพิ่มเครดิตสมาชิก'), '+฿900');
-    assert.equal(rows.get('เครดิตลูกค้าคงเหลือ (หนี้สินร้าน)'), '฿652.5');
+    assert.equal(rows.get('รวมค่าน้ำสุทธิ'), '฿95');
+    assert.equal(rows.get('ค่าแนะนำเข้าโบนัส'), '฿15');
+    assert.equal(rows.get('โอนชำระโต๊ะเข้าร้าน'), '฿80');
+    assert.equal(rows.get('เครดิต Wallet เพิ่มวันนี้'), '฿900');
+    assert.equal(rows.get('Wallet ใช้ได้รวมล่าสุด'), '฿652.5');
+    assert.equal(rows.has('ถอนรอจ่ายวันนี้'), false);
+    assert.equal(rows.has('จ่ายสดให้ลูกค้า'), false);
   });
 });
 
@@ -611,11 +611,10 @@ test('daily report sends only to the configured partner group', async () => {
   assert.equal((await handler(request({ action:'wallet_balance_audit', member_id:'M0001' }))).status,200);
   assert.equal((await handler(request({ action:'table_send_cash_report',day:'2026-11-13',
     member_id:'M0001',delivery_id:'97b30417-a83c-4825-97da-16132977b4b3' }))).status,200);
-  assert.deepEqual(sent[0].messages.map(message => message.type), ['flex','flex','flex']);
-  assert.match(sent[0].messages[2].altText, /2\/2$/);
-  assert.match(JSON.stringify(sent[0]), /SHOP001-M0001/);
+  assert.deepEqual(sent[0].messages.map(message => message.type), ['flex']);
+  assert.doesNotMatch(JSON.stringify(sent[0]), /SHOP001-M0001|R-12|ถอนจ่ายวันนี้|฿0/);
   for (const amount of ['14,960', '3,062', '11,898']) assert.match(JSON.stringify(sent[0]), new RegExp(amount));
-  assert.match(JSON.stringify(sent[0]), /ยอดเครดิตคงเหลือ ณ เวลาส่งรายงาน/);
+  assert.match(JSON.stringify(sent[0]), /Wallet ใช้ได้รวมล่าสุด/);
   assert.match(JSON.stringify(sent[1]), /รายละเอียด Wallet SHOP001-M0001/);
   shop.partner_group_id = 'invalid';
   assert.equal((await send()).status,409);

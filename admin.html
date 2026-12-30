@@ -863,7 +863,7 @@
       </div>
       
       <div class="card" style="display:flex;flex-wrap:wrap;gap:10px">
-        <button class="btn btn-outline" id="shareDetailedReport" type="button" onclick="shareDetailedReport(this)">แชร์รายงานชุดนี้เข้า LINE</button>
+        <button class="btn btn-outline" id="shareDetailedReport" type="button" onclick="shareDetailedReport(this)">แชร์สรุปปิดยอด Flex เข้า LINE</button>
         <button class="btn btn-blue" type="button" onclick="printDetailedReport()">พิมพ์รายงานชุดนี้ / PDF</button>
       </div>
       <section class="card">
@@ -2217,28 +2217,35 @@
     let dailyCoverageSnapshot;
     let dailyCoverageRequest = 0;
 
+    function reportMoneyLine(label, value) {
+      const amount = Number(value);
+      return Number.isFinite(amount) && amount !== 0 ? label + ' ' + tableMoney(amount) : null;
+    }
+
     function cashierHandoverLines(snapshot) {
       const { coverage, cashFloat, cashAdded, cashReturned, advanceRepaid, countedCash } = snapshot;
       const h = coverage.handover;
-      const cents = value => Math.round(Number(value) * 100);
-      const format = value => tableMoney(value / 100);
       if (cashFloat == null) return ['กรอกเงินสำรองเปิดวันเพื่อคำนวณยอดส่ง'];
+      const cents = value => Math.round(Number(value) * 100);
       const expected = cents(cashFloat) + cents(cashAdded) + cents(h.cash_in) - cents(h.cash_out)
         - cents(cashReturned) - cents(advanceRepaid);
       const send = Math.max(0, countedCash == null ? expected : cents(countedCash));
       const fee = Math.max(0, cents(coverage.total_net_fee));
       const feeFromCash = Math.min(fee, send);
-      const outstandingAdvance = cents(h.staff_advance) - cents(advanceRepaid);
+      const advance = cents(h.staff_advance) - cents(advanceRepaid);
       return [
-        (countedCash == null ? 'เงินสดที่ควรส่งคืนร้าน ' : 'เงินสดนับจริงที่ส่งคืนร้าน ') + format(send),
-        'แยกส่งบัญชีค่าน้ำ ' + format(feeFromCash) + ' · ส่งคืนร้านส่วนที่เหลือ ' + format(send - feeFromCash),
-        'ร้านต้องเติมเข้าบัญชีค่าน้ำอีก ' + format(fee - feeFromCash),
-        'ร้านต้องคืนแคชเชียร์ที่สำรองเอง ' + format(Math.max(0, outstandingAdvance)),
-        'เงินสำรองเปิดวัน ' + tableMoney(cashFloat) + ' · เติมลิ้นชักระหว่างวัน ' + tableMoney(cashAdded),
-        'ส่งคืนร้านระหว่างวัน ' + tableMoney(cashReturned) + ' · คืนเงินสำรองจ่ายจากลิ้นชักแล้ว ' + tableMoney(advanceRepaid),
-        ...(outstandingAdvance < 0 ? ['ยอดคืนเงินสำรองจ่ายสูงกว่ายอดที่บันทึก กรุณาตรวจรายการ'] : []),
-        ...(expected < 0 ? ['กระทบยอดแล้วเงินสดติดลบ ' + format(-expected) + ' กรุณาตรวจรายการเงินสด'] : []),
-        ...(countedCash == null ? [] : ['เงินสดที่ควรเหลือ ' + format(expected) + ' · ผลต่างจากยอดนับ ' + format(cents(countedCash) - expected)]),
+        reportMoneyLine(countedCash == null ? 'เงินสดที่ควรส่งคืนร้าน' : 'เงินสดนับจริงสำหรับส่งคืน', send / 100),
+        reportMoneyLine('แยกส่งบัญชีค่าน้ำ', feeFromCash / 100),
+        reportMoneyLine('ส่งคืนร้านส่วนที่เหลือ', (send - feeFromCash) / 100),
+        reportMoneyLine('ร้านต้องเติมเข้าบัญชีค่าน้ำ', (fee - feeFromCash) / 100),
+        reportMoneyLine('ร้านต้องคืนแคชเชียร์ที่สำรองเอง', Math.max(0, advance) / 100),
+        reportMoneyLine('เงินสำรองเปิดวัน', cashFloat),
+        reportMoneyLine('เติมลิ้นชักระหว่างวัน', cashAdded),
+        reportMoneyLine('ส่งคืนร้านแล้วระหว่างวัน', cashReturned),
+        reportMoneyLine('คืนเงินสำรองจ่ายจากลิ้นชักแล้ว', advanceRepaid),
+        advance < 0 ? 'ยอดคืนเงินสำรองจ่ายสูงกว่ายอดที่บันทึก กรุณาตรวจรายการ' : null,
+        expected < 0 ? reportMoneyLine('เงินสดตามรายการติดลบ', expected / 100) : null,
+        countedCash == null ? null : reportMoneyLine('ผลต่างจากเงินสดที่ควรเหลือ', (cents(countedCash) - expected) / 100),
       ];
     }
 
@@ -2246,28 +2253,35 @@
       const { day, coverage } = snapshot;
       const h = coverage.handover;
       const wallet = coverage.wallet_summary;
+      const section = (title, rows) => {
+        const entries = rows.filter(Boolean);
+        return entries.length ? [title, ...entries].join('\n') : null;
+      };
       return [
         'ปิดยอดแคชเชียร์ · ' + (adminShopName || currentShopId) + ' · ' + day,
-        '',
-        ...cashierHandoverLines(snapshot),
-        'รับสดจากลูกค้า ' + tableMoney(h.cash_in) + ' · จ่ายสดให้ลูกค้า ' + tableMoney(h.cash_out),
-        '',
-        'บัญชีร้านและ Wallet',
-        'โอนชำระโต๊ะเข้าร้าน ' + tableMoney(h.transfer_in) + ' · ร้านโอนจ่ายโต๊ะ ' + tableMoney(h.transfer_out),
-        'เติม Wallet ผ่านสลิปอัตโนมัติ ' + tableMoney(h.verified_wallet_topups),
-        ...(wallet ? [
-          'เครดิต Wallet เพิ่มวันนี้ ' + tableMoney(wallet.credited) + ' · ถอนจ่ายแล้ว ' + tableMoney(wallet.paid),
-          'ถอนรอจ่ายวันนี้ ' + tableMoney(wallet.held_day) + ' · รอจ่ายสะสม ' + tableMoney(wallet.held),
-          'Wallet ใช้ได้รวมล่าสุด ' + tableMoney(wallet.available) + ' · โบนัสคงเหลือ ' + tableMoney(wallet.bonus),
-        ] : ['ยอด Wallet รวมยังไม่พร้อม']),
-        '',
-        'ค่าน้ำสุทธิรวม ' + tableMoney(coverage.total_net_fee) + ' · Wallet ' + tableMoney(coverage.channels.wallet.net_fee)
-          + ' · โต๊ะ ' + tableMoney(coverage.channels.table.net_fee),
-        'ค่าแนะนำเข้าโบนัส ' + tableMoney(Number(coverage.channels.wallet.referral) + Number(coverage.channels.table.referral)),
-        ...(Number(h.unknown_in) || Number(h.unknown_out) ? [
-          'รายการยังไม่ระบุวิธี · รับ ' + tableMoney(h.unknown_in) + ' · จ่าย ' + tableMoney(h.unknown_out),
-        ] : []),
-      ].join('\n');
+        section('ยอดส่งเงินสด', [...cashierHandoverLines(snapshot),
+          reportMoneyLine('รับสดจากลูกค้า', h.cash_in),
+          reportMoneyLine('จ่ายสดให้ลูกค้า', h.cash_out)]),
+        section('บัญชีร้านและ Wallet', [
+          reportMoneyLine('โอนชำระโต๊ะเข้าร้าน', h.transfer_in),
+          reportMoneyLine('ร้านโอนจ่ายโต๊ะ', h.transfer_out),
+          reportMoneyLine('เติม Wallet ผ่านสลิปอัตโนมัติ', h.verified_wallet_topups),
+          reportMoneyLine('เครดิต Wallet เพิ่มวันนี้', wallet?.credited),
+          reportMoneyLine('ถอนจ่ายวันนี้', wallet?.paid),
+          reportMoneyLine('ถอนรอจ่ายวันนี้', wallet?.held_day),
+          reportMoneyLine('ถอนรอจ่ายสะสม', wallet?.held),
+          reportMoneyLine('Wallet ใช้ได้รวมล่าสุด', wallet?.available),
+          reportMoneyLine('โบนัสคงเหลือรวมล่าสุด', wallet?.bonus),
+          reportMoneyLine('รับเงินที่ยังไม่ระบุวิธี', h.unknown_in),
+          reportMoneyLine('จ่ายเงินที่ยังไม่ระบุวิธี', h.unknown_out),
+        ]),
+        section('ค่าน้ำสุทธิ', [
+          reportMoneyLine('รวมค่าน้ำสุทธิ', coverage.total_net_fee),
+          reportMoneyLine('ค่าน้ำ Wallet', coverage.channels.wallet.net_fee),
+          reportMoneyLine('ค่าน้ำโต๊ะ', coverage.channels.table.net_fee),
+          reportMoneyLine('ค่าแนะนำเข้าโบนัส', Number(coverage.channels.wallet.referral) + Number(coverage.channels.table.referral)),
+        ]),
+      ].filter(Boolean).join('\n\n');
     }
 
     function cashierSummaryFlex(snapshot) {
@@ -2284,14 +2298,14 @@
           header: { type: 'box', layout: 'vertical', backgroundColor: '#202433', paddingAll: 'lg',
             contents: [text(title, { size: 'lg', weight: 'bold' })] },
           body: { type: 'box', layout: 'vertical', backgroundColor: '#141720', paddingAll: 'lg', spacing: 'lg',
-            contents: sections.flatMap((section, index) => {
+            contents: sections.length ? sections.flatMap((section, index) => {
               const [heading, ...lines] = section.split('\n');
               return [
                 ...(index ? [{ type: 'separator', color: '#374151' }] : []),
                 { type: 'box', layout: 'vertical', spacing: 'sm',
                   contents: [text(heading, { weight: 'bold', color: colors[index] }), ...lines.map(line => text(line))] },
               ];
-            }) },
+            }) : [text('ไม่มีรายการในวันที่เลือก')] },
         },
       };
     }
@@ -2760,50 +2774,15 @@
     }
 
     async function shareDetailedReport(button) {
-      const report = buildDetailedReport();
-      if (!report) return;
+      const snapshot = dailyCoverageSnapshot;
+      if (snapshot?.day !== document.getElementById('repDateSelector').value || !snapshot?.coverage.handover) {
+        return alert('กรุณารอให้ข้อมูลกระทบยอดของวันที่เลือกโหลดเสร็จ');
+      }
       if (!liff.isApiAvailable('shareTargetPicker')) {
         return alert('กรุณาเปิดหลังบ้านจาก LINE เพื่อแชร์รายงาน Flex');
       }
-      const title = report.firstElementChild.textContent;
-      const cards = [];
-      const colors = ['#34D399', '#60A5FA', '#FBBF24', '#C4B5FD'];
-      const text = (value, options = {}) => ({
-        type: 'text', text: value, wrap: true, size: 'sm', color: '#E5E7EB', ...options,
-      });
-      const headings = [...report.children].filter(node => node.tagName === 'H3');
-      for (const [index, heading] of headings.entries()) {
-        const lines = [...heading.nextElementSibling.querySelectorAll('h4,p,legend,caption,tr')]
-          .flatMap(node => node.matches('tr')
-            ? [[...node.cells].map(cell => cell.textContent.trim()).filter(Boolean).join(' · ')]
-            : node.closest('tr') ? [] : node.textContent.trim().split('\n'))
-          .map(line => line.trim()).filter(Boolean);
-        const pageSize = 15;
-        const pages = Math.max(1, Math.ceil(lines.length / pageSize));
-        for (let page = 0; page < pages; page++) {
-          const rows = lines.slice(page * pageSize, (page + 1) * pageSize);
-          cards.push({
-            type: 'bubble', size: 'mega',
-            header: { type: 'box', layout: 'vertical', backgroundColor: '#202433', paddingAll: 'lg', spacing: 'sm',
-              contents: [text(heading.textContent.trim(), { color: colors[index % colors.length], size: 'lg', weight: 'bold' }),
-                text(title, { size: 'xs' }),
-                ...(pages > 1 ? [text('หน้า ' + (page + 1) + '/' + pages, { size: 'xs' })] : [])] },
-            body: { type: 'box', layout: 'vertical', backgroundColor: '#141720', paddingAll: 'lg', spacing: 'md',
-              contents: (rows.length ? rows : ['ไม่มีรายการ']).flatMap((line, offset) => [
-                ...(offset ? [{ type: 'separator', color: '#374151' }] : []), text(line),
-              ]) },
-          });
-        }
-      }
-      const messages = [];
-      for (let index = 0; index < cards.length; index += 5) {
-        const contents = cards.slice(index, index + 5);
-        messages.push({ type: 'flex', altText: title.slice(0, 300),
-          contents: contents.length === 1 ? contents[0] : { type: 'carousel', contents } });
-      }
-      if (messages.length > 5) return alert('รายละเอียดเกินขนาดที่ LINE รับได้ในครั้งเดียว กรุณาใช้ปุ่มแชร์ Flex สรุปหรือพิมพ์รายงานฉบับเต็ม');
       button.disabled = true;
-      try { await liff.shareTargetPicker(messages); }
+      try { await liff.shareTargetPicker([cashierSummaryFlex(snapshot)]); }
       catch { alert('แชร์ Flex ไม่สำเร็จ กรุณาลองใหม่จากแอป LINE'); }
       finally { button.disabled = false; }
     }
