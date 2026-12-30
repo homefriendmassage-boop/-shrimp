@@ -1198,17 +1198,26 @@ test('MC saves a canonical YouTube link scoped to the active shop and viewers us
   const cameraSettings = { SHOP_005: { live_video_id: '3QIGCqAwm0k', channel_id: 'UCJkaC08luEhU5EmvZbLqLTg', camera_name: 'Big Bear' } };
   const viewingLink = 'https://homefriendmassage-boop.github.io/-shrimp/shrimp-cam.html?site=SHOP_005';
   const calls = [];
+  let ended = false;
+  let apiKey = 'test-key';
   const handler = makeHandler({
     env: name => ({ LINE_CHANNEL_ID_ADMIN: 'channel', SUPABASE_URL: 'https://example.supabase.co',
-      SUPABASE_SERVICE_ROLE_KEY: 'server-only', YOUTUBE_DATA_API_KEY: 'test-key' })[name],
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only', YOUTUBE_DATA_API_KEY: apiKey })[name],
     async fetcher(url) {
       const target = new URL(url);
       if (target.hostname === 'api.line.me') {
         return Response.json({ sub: 'verified-user', aud: 'channel', exp: Date.now() / 1000 + 60 });
       }
+      if (target.pathname === '/youtube/v3/search') {
+        assert.equal(target.searchParams.get('channelId'), cameraSettings.SHOP_005.channel_id);
+        return Response.json({ items: [{ id: { videoId: 'NewLive1234' } }] });
+      }
       assert.equal(target.pathname, '/youtube/v3/videos');
-      calls.push(target.searchParams.get('id'));
-      return Response.json({ items: [{ snippet: { liveBroadcastContent: 'live' }, status: { embeddable: true } }] });
+      const id = target.searchParams.get('id');
+      calls.push(id);
+      const current = !ended || id === 'NewLive1234';
+      return Response.json({ items: [{ snippet: { channelId: cameraSettings.SHOP_005.channel_id,
+        liveBroadcastContent: current ? 'live' : 'none' }, status: { embeddable: id !== 'NewLive1234' } }] });
     },
     createDb: () => ({
       async rpc(name, args) {
@@ -1250,6 +1259,18 @@ test('MC saves a canonical YouTube link scoped to the active shop and viewers us
   assert.equal(result.manual_live, true);
   assert.equal(result.live_status, 'online');
   assert.deepEqual(calls, ['eMVa7i1unQY']);
+  ended = true;
+  cameraSettings.SHOP_005.live_video_id = 'OldLive1234';
+  const refresh = () => handler(request({ action: 'public_shop_camera', shop_id: 'SHOP_005' }));
+  const next = await (await refresh()).json();
+  assert.equal(next.camera.live_video_id, 'NewLive1234');
+  assert.equal(next.automatic_live, true);
+  assert.equal(next.live_status, 'unavailable');
+  assert.equal(cameraSettings.SHOP_005.live_video_id, 'OldLive1234');
+  apiKey = undefined;
+  const fallback = await (await refresh()).json();
+  assert.equal(fallback.channel_fallback, true);
+  assert.equal(fallback.camera.live_video_id, null);
 });
 
 test('only a shop owner can set or clear an individual Wallet round limit', async () => {

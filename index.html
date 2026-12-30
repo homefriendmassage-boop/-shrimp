@@ -357,6 +357,7 @@
           </div>
         </div>
         <p id="playerCameraStatus" role="status" hidden></p>
+        <a id="playerCameraYoutube" target="_blank" rel="noopener noreferrer" hidden>เปิดไลฟ์ใน YouTube</a>
         <div id="playerCameraVideo" hidden></div>
       </section>
 
@@ -1147,10 +1148,12 @@
       playerCameraEnabled = enabled;
       const panel = document.getElementById('playerCamera');
       const status = document.getElementById('playerCameraStatus');
+      const youtube = document.getElementById('playerCameraYoutube');
       const wasOpen = !document.getElementById('playerCameraVideo').hidden;
       if (!enabled) {
         setPlayerCameraOpen(false);
         panel.hidden = true;
+        youtube.hidden = true;
         playerCameraSource = null;
         return;
       }
@@ -1158,6 +1161,7 @@
       let camera;
       let liveStatus;
       let requiresConfirmedLive = false;
+      let channelFallback = false;
       try {
         const response = await fetch(supabaseUrl + '/functions/v1/admin-api', {
           method: 'POST',
@@ -1169,6 +1173,7 @@
           const data = await response.json();
           camera = data.camera;
           liveStatus = data.live_status;
+          channelFallback = data.channel_fallback === true;
           requiresConfirmedLive = data.automatic_live === true || data.manual_live === true;
         }
       } catch { /* The shop's existing viewing link remains available. */ }
@@ -1176,13 +1181,19 @@
 
       document.getElementById('playerCameraTitle').textContent = camera?.camera_name || 'กล้องถ่ายทอดสด';
       const configuredId = camera?.live_video_id ?? '';
-      const videoId = /^[A-Za-z0-9_-]{11}$/.test(configuredId) ? configuredId : legacyPlayerCameraVideoId();
+      const channel = /^UC[A-Za-z0-9_-]{22}$/.test(camera?.channel_id ?? '') ? camera.channel_id : '';
+      const currentVideo = /^[A-Za-z0-9_-]{11}$/.test(configuredId) ? configuredId : '';
+      const videoId = currentVideo || (!camera ? legacyPlayerCameraVideoId() : '');
+      const watchVideo = currentVideo && ['online','unavailable'].includes(liveStatus);
+      youtube.hidden = !watchVideo && !channel;
+      if (!youtube.hidden) youtube.href = watchVideo ? 'https://www.youtube.com/watch?v=' + currentVideo
+        : 'https://www.youtube.com/channel/' + channel + '/live';
       const stream = new URL('https://www.youtube.com/embed/' + (videoId || 'live_stream'));
       stream.search = 'autoplay=1&mute=1&playsinline=1&rel=0';
-      if (!videoId && /^UC[A-Za-z0-9_-]{22}$/.test(camera?.channel_id ?? '')) {
-        stream.searchParams.set('channel', camera.channel_id);
+      if (!videoId && channel) {
+        stream.searchParams.set('channel', channel);
       }
-      const blocked = liveStatus === 'offline' || liveStatus === 'unavailable' || (requiresConfirmedLive && liveStatus !== 'online');
+      const blocked = liveStatus === 'offline' || liveStatus === 'unavailable' || (requiresConfirmedLive && liveStatus !== 'online' && !channelFallback);
       const next = !blocked && (videoId || stream.searchParams.has('channel')) ? stream.href : null;
       if (next !== playerCameraSource) {
         const stillOpen = wasOpen && !document.getElementById('playerCameraVideo').hidden;

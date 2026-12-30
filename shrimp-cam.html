@@ -91,6 +91,7 @@
       return {
         name: data.shop_name,
         liveStatus: data.live_status,
+        channelFallback: data.channel_fallback === true,
         cameras: [{
           name: camera.camera_name, channelId: camera.channel_id, liveVideoId: camera.live_video_id,
           testVideoId: shopId === 'SHOP_005' ? SITES.pondA.cameras[0].testVideoId : null,
@@ -175,17 +176,19 @@
         const offline = site.liveStatus === 'offline' || site.liveStatus === 'unconfigured';
         document.getElementById('camera-badge').textContent = confirmed ? 'LIVE' : offline ? 'OFFLINE' : 'ยังตรวจสอบไม่ได้';
         const legacy = site.liveStatus === undefined;
-        document.getElementById('camera-player').hidden = !confirmed && !legacy;
+        const canEmbed = confirmed || legacy || (site.channelFallback && !videoId);
+        document.getElementById('camera-player').hidden = !canEmbed;
         status.textContent = confirmed ? '' : offline ? 'ยังไม่มีภาพสดจากกล้อง'
           : site.liveStatus === 'unavailable' ? 'ไลฟ์นี้ยังไม่อนุญาตให้เปิดดูแบบฝัง'
           : 'ยังยืนยันภาพสดไม่ได้ กรุณาตรวจลิงก์ไลฟ์ใน YouTube Studio';
-        if (confirmed || legacy) {
+        if (canEmbed) {
           if (frame.src !== embed.href) frame.src = embed.href;
           connectPlayer();
         } else {
           frame.removeAttribute('src');
         }
-        youtube.href = videoId ? 'https://www.youtube.com/watch?v=' + encodeURIComponent(videoId)
+        const watchVideo = videoId && (confirmed || legacy || site.liveStatus === 'unavailable' || !camera.channelId);
+        youtube.href = watchVideo ? 'https://www.youtube.com/watch?v=' + encodeURIComponent(videoId)
           : 'https://www.youtube.com/channel/' + encodeURIComponent(camera.channelId) + '/live';
         cameraButtons.forEach((button, number) => {
           button.setAttribute('aria-pressed', String(number === cameraIndex));
