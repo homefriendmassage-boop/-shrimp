@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { createHmac } from 'node:crypto';
 
 const shopLoginModule = new URL('../supabase/functions/_shared/shop-player-login.mjs', import.meta.url);
 const memberCodeModule = new URL('../supabase/functions/_shared/member-code.mjs', import.meta.url);
@@ -426,12 +427,12 @@ test('MC can read shop round status and finalize via the existing settlement RPC
   for (const payload of [
     { action: 'round_finalize_balanced', ...round },
     { action: 'query', table: 'tables', operation: 'update', values: { cash_limit: 10000 } },
-    { action: 'table_correct_bet' },
     { action: 'query', table: 'users' },
     { action: 'query', table: 'rounds', operation: 'update', values: { status: 'Closed' } }
   ]) {
     assert.equal((await send(payload)).status, 403);
   }
+  assert.equal((await send({ action: 'table_correct_bet' })).status, 400);
   assert.equal((await send({ action: 'round_finalize', ...round, weight: 0 })).status, 400);
   assert.equal((await send({ action: 'round_finalize', ...round })).status, 200);
   assert.deepEqual(calls, [['finalize_staff_round', { p_shop: 'SHOP_005', p_round: 'R-1', p_weight: 22 }]]);
@@ -842,8 +843,9 @@ test('promoter team routes use the verified actor and the matching LINE channel'
   ]);
 });
 
-test('an active Promoter cannot place a private or scanned-table bet', async () => {
+test('Promoters can use their verified LINE account at a signed cash table but cannot bet online', async () => {
   const account = { uid: 'verified-account', role: 'Promoter', status: 'Active', member_id: 'M0018' };
+  let tableBets = 0;
   const handler = makeHandler({
     env: name => ({ LINE_CHANNEL_ID_PLAYER: 'player', SUPABASE_URL: 'https://example.supabase.co',
       SUPABASE_SERVICE_ROLE_KEY: 'server-only' })[name],
@@ -853,23 +855,36 @@ test('an active Promoter cannot place a private or scanned-table bet', async () 
         const data = {
           shops: { status: 'active' },
           users: account,
+          tables: { qr_generation: null, parent_table_no: null },
           membership_applications: { state: 'Approved', member_id: account.member_id }
         }[table];
-        assert.ok(data, 'A Promoter bet must be rejected before any table lookup');
+        assert.ok(data);
         const chain = { select: () => chain, eq: () => chain, maybeSingle: async () => ({ data }) };
         return chain;
       },
-      rpc() { assert.fail('A Promoter bet must not reach the betting RPC'); }
+      rpc(name, args) {
+        assert.equal(name, 'place_guest_cash_table_bet');
+        assert.equal(args.p_uid, account.uid);
+        assert.equal(args.p_staff, false);
+        tableBets++;
+        return { data: { code:'PLACED', bet_id:args.p_id } };
+      }
     })
   });
-  for (const table_no of [undefined, '3']) {
-    const response = await handler(request({
-      action: 'player_place_bet', table_no, round_id: 'R-1', amount: '100',
-      bet_type: 'คู่', bet_id: '00000000-0000-0000-0000-000000000042'
-    }));
-    assert.equal(response.status, 403);
-    assert.equal((await response.json()).code, 'PLAYER_ACCESS_REQUIRED');
-  }
+  const payload = {
+    action: 'player_place_bet', round_id: 'R-1', amount: '100',
+    bet_type: 'คู่', bet_id: '00000000-0000-0000-0000-000000000042',
+  };
+  const online = await handler(request(payload));
+  assert.equal(online.status,403);
+  assert.equal((await online.json()).code,'PLAYER_ACCESS_REQUIRED');
+  const day = new Date(Date.now() + 3600000).toISOString().slice(0,10);
+  const table = { ...payload, table_no:'3', table_day:day };
+  assert.equal((await handler(request({ ...table, table_token:'invalid' }))).status,403);
+  assert.equal(tableBets,0);
+  const token = createHmac('sha256','server-only').update(JSON.stringify(['cash-table','SHOP_001','3',day])).digest('hex');
+  assert.equal((await handler(request({ ...table, table_token:token, uid:'another-user' }))).status,200);
+  assert.equal(tableBets,1);
 });
 
 test('new Promoter invitations verify the configured shop channel before accepting an unmapped LINE account', async () => {
@@ -1082,14 +1097,14 @@ test('opening a wallet notice posts the verified admin name with a stable retry 
   assert.equal(pushes[0].key, pushes[1].key);
 });
 
-test('MC can pause one online side and add, move, or remove table bets', async () => {
+test('MC can pause one online side and add, edit, move, or remove table bets', async () => {
   const toggle = { shop_id: 'SHOP_005', action: 'round_set_bet_pause', round_id: 'R-1',
     expected_side: null, paused_side: 'คู่' };
   const mc = setup({ role: 'MC', rpc: async (name, args) => {
     if (name === 'correct_cash_table_bet') {
       assert.equal(args.p_shop, 'SHOP_005');
       assert.equal(args.p_actor, 'verified-user');
-      assert.ok(['add', 'move', 'remove'].includes(args.p_operation));
+      assert.ok(['add', 'edit', 'move', 'remove'].includes(args.p_operation));
       return { data: 'RECORDED' };
     }
     assert.equal(name, 'set_round_bet_pause');
@@ -1112,7 +1127,7 @@ test('MC can pause one online side and add, move, or remove table bets', async (
     side: 'คี่', amount: '100', expected_side: 'คู่', expected_amount: '100', reason: 'ทดสอบ' };
   for (const operation of ['add', 'move', 'remove', 'edit']) {
     mc.queries.length = 0;
-    assert.equal((await mc.handler(request({ ...correction, operation }))).status, operation === 'edit' ? 403 : 200);
+    assert.equal((await mc.handler(request({ ...correction, operation }))).status, 200);
   }
   for (const operation of ['add', 'move', 'edit', 'remove']) {
     operator.queries.length = 0;

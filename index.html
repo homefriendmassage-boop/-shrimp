@@ -1101,10 +1101,15 @@
       if(!document.getElementById('historyView').classList.contains('hidden')) { loadHistory(); }
     }
 
+    function promoterNeedsTableQr() {
+      return currentUserRole === 'Promoter' &&
+        (playMode !== 'table' || cashTableQr?.table_day !== shopAccountingDay());
+    }
+
     function selectBet(type) {
       if (!isRoundOpen || type === pausedBetSide) return;
-      if (currentUserRole === 'Promoter') {
-          alert("สิทธิ์ผู้แนะนำ (Promoter) ไม่สามารถร่วมเดิมพันได้ครับ");
+      if (promoterNeedsTableQr()) {
+          alert('ผู้แนะนำเล่นได้เฉพาะผ่าน QR โต๊ะเงินสดของร้าน');
           return;
       }
       selectedBetType = type;
@@ -1313,14 +1318,14 @@
       const btnSubmit = document.getElementById('btnSubmitBet');
       
       for (const [side, button] of [['คู่', btnEven], ['คี่', btnOdd]]) {
-        const paused = !isLocked && currentUserRole !== 'Promoter' && pausedBetSide === side;
+        const paused = !isLocked && !promoterNeedsTableQr() && pausedBetSide === side;
         button.querySelector('.eng-text').textContent = paused ? 'พักรับชั่วคราว' : side === 'คู่' ? 'EVEN' : 'ODD';
-        button.setAttribute('aria-disabled', String(isLocked || paused || currentUserRole === 'Promoter'));
+        button.setAttribute('aria-disabled', String(isLocked || paused || promoterNeedsTableQr()));
       }
 
-      if (currentUserRole === 'Promoter') {
+      if (promoterNeedsTableQr()) {
           btnEven.classList.add('disabled'); btnOdd.classList.add('disabled'); 
-          btnSubmit.classList.add('disabled'); btnSubmit.innerText = "ผู้แนะนำไม่สามารถแทงได้";
+          btnSubmit.classList.add('disabled'); btnSubmit.innerText = "ผู้แนะนำเล่นได้เฉพาะ QR โต๊ะ";
           selectedBetType = ""; btnEven.classList.remove('selected'); btnOdd.classList.remove('selected');
           return;
       }
@@ -1518,7 +1523,7 @@
     async function submitBet() {
       if (mcDemo) return;
       if (betSubmitting) return;
-      if (currentUserRole === 'Promoter') { alert('ผู้แนะนำไม่สามารถแทงได้ครับ'); return; }
+      if (promoterNeedsTableQr()) { alert('ผู้แนะนำเล่นได้เฉพาะผ่าน QR โต๊ะเงินสดของร้าน'); return; }
       if (!isRoundOpen || !displayedRoundId) { alert('ขณะนี้ปิดรับแทงแล้วครับ'); return; }
       if (playMode === 'table' && (!cashTableQr || cashTableQr.table_day !== shopAccountingDay())) {
         alert('กรุณาสแกน QR โต๊ะเงินสดของรอบบัญชีปัจจุบัน');

@@ -3889,7 +3889,7 @@
     const canOperatorCorrectTable = () => currentUserRole === 'Operator' && tableRound?.sidePauseAvailable;
     const isTableRoundOpenForCorrections = () => tableRound && !tableRound.locked &&
       !isRoundOpen && ['Open','Closed'].includes(tableRound.status);
-    const canCorrectTableRound = () => canCorrectCashBets() && isTableRoundOpenForCorrections();
+    const canCorrectTableRound = () => (canCorrectCashBets() || currentUserRole === 'MC') && isTableRoundOpenForCorrections();
     const tableBetErrors = {
       BET_SIDE_REQUIRED: 'กรุณากดเลือก คู่ หรือ คี่ ก่อนบันทึก',
       ROUND_CLOSED: 'รอบนี้ปิดรับแล้ว',

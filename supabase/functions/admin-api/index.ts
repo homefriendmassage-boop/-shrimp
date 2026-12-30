@@ -1499,7 +1499,7 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         }
         if (['player_place_bet', 'player_cancel_bet', 'player_bet_history'].includes(input.action)) {
           if (profile.data.status !== 'Active' ||
-              (input.action === 'player_place_bet' && profile.data.role === 'Promoter')) fail('PLAYER_ACCESS_REQUIRED', 403);
+              (input.action === 'player_place_bet' && profile.data.role === 'Promoter' && input.table_no === undefined)) fail('PLAYER_ACCESS_REQUIRED', 403);
           if (input.action === 'player_bet_history') {
             const history = await db.from('bets').select('bet_id,round_id,bet_type,amount,payout,status,play_mode,table_no,created_at')
               .eq('shop_id', shopId).eq('uid', claims.sub).order('created_at', { ascending: false }).limit(20);
@@ -1808,7 +1808,6 @@ export function makeHandler({ env, fetcher = fetch, createDb = createClient }) {
         const { operation, request_id, bet_id, table_no, round_id, reason, side, amount, expected_side, expected_amount } = input;
         if (!['Admin','Superadmin','Cashier','MC'].includes(staff.data.role) &&
             !(staff.data.role === 'Operator' && ['add','move'].includes(operation))) fail('ADMIN_REQUIRED', 403);
-        if (staff.data.role === 'MC' && !['add','move','remove'].includes(operation)) fail('ADMIN_REQUIRED', 403);
         const validSide = value => ['คู่','คี่'].includes(value);
         const validAmount = value => typeof value === 'string' && /^\d{1,9}(?:\.\d{1,2})?$/.test(value);
         if (!['add','edit','move','remove'].includes(operation) || !shopInviteIdPattern.test(request_id) ||
