@@ -357,7 +357,6 @@
           </div>
         </div>
         <p id="playerCameraStatus" role="status" hidden></p>
-        <a id="playerCameraYoutube" target="_blank" rel="noopener noreferrer" hidden>เปิดไลฟ์ใน YouTube</a>
         <div id="playerCameraVideo" hidden></div>
       </section>
 
@@ -432,7 +431,6 @@
   <section id="liveView" class="hidden" aria-labelledby="liveStatus" style="text-align:center; padding:40px 16px;">
     <i class="fa-solid fa-video-slash" aria-hidden="true" style="color:var(--text-muted); font-size:1.5rem;"></i>
     <h2 id="liveStatus">ร้านยังไม่ได้ตั้งค่าลิงก์ดูสด</h2>
-    <a id="liveWatchLink" hidden rel="noopener noreferrer">เปิดลิงก์ดูสด</a>
   </section>
 
   <div class="bottom-nav" id="bottomNavMenu" style="display: none;">
@@ -683,9 +681,6 @@
       }
       if (fromBoard) back.href = 'board.html?shop=' + encodeURIComponent(currentShopId);
       back.textContent = fromBoard ? 'กลับจอทีวี / MC' : 'กลับหน้าควบคุม MC';
-      const cameraLink = document.getElementById('liveWatchLink');
-      cameraLink.href = 'shrimp-cam.html?site=' + encodeURIComponent(currentShopId) + '&cam=0';
-      cameraLink.hidden = false;
       document.getElementById('liveStatus').textContent = 'กล้องสดของร้าน';
       void loadPlayerCamera(currentShopId, true);
       back.classList.remove('hidden');
@@ -1026,14 +1021,8 @@
           return;
         }
         document.getElementById('liveNav').classList.toggle('hidden', result.live_enabled === false);
-        const liveLink = document.getElementById('liveWatchLink');
-        liveLink.removeAttribute('href');
-        liveLink.hidden = true;
-        if (result.live_enabled && typeof result.live_url === 'string' && /^https:\/\//i.test(result.live_url)) {
-          liveLink.href = result.live_url;
-          liveLink.hidden = false;
-        }
-        document.getElementById('liveStatus').textContent = liveLink.hidden ? 'ร้านยังไม่ได้ตั้งค่าลิงก์ดูสด' : 'LIVE สด';
+        savedPlayerLiveUrl = result.live_enabled && typeof result.live_url === 'string' ? result.live_url : '';
+        document.getElementById('liveStatus').textContent = 'ยังไม่มีภาพสดให้ดู';
         const user = result.player;
         if (!user?.uid) throw new Error('LINE_AUTH_INVALID');
         currentLineUserId = user.uid;
@@ -1126,11 +1115,12 @@
     }
 
     let playerCameraSource;
+    let savedPlayerLiveUrl = '';
     let playerCameraRequest = 0;
     let playerCameraEnabled = false;
 
     function legacyPlayerCameraVideoId() {
-      const href = document.getElementById('liveWatchLink').getAttribute('href');
+      const href = savedPlayerLiveUrl;
       if (!href) return '';
       try {
         const url = new URL(href);
@@ -1148,12 +1138,10 @@
       playerCameraEnabled = enabled;
       const panel = document.getElementById('playerCamera');
       const status = document.getElementById('playerCameraStatus');
-      const youtube = document.getElementById('playerCameraYoutube');
       const wasOpen = !document.getElementById('playerCameraVideo').hidden;
       if (!enabled) {
         setPlayerCameraOpen(false);
         panel.hidden = true;
-        youtube.hidden = true;
         playerCameraSource = null;
         return;
       }
@@ -1184,10 +1172,6 @@
       const channel = /^UC[A-Za-z0-9_-]{22}$/.test(camera?.channel_id ?? '') ? camera.channel_id : '';
       const currentVideo = /^[A-Za-z0-9_-]{11}$/.test(configuredId) ? configuredId : '';
       const videoId = currentVideo || (!camera ? legacyPlayerCameraVideoId() : '');
-      const watchVideo = currentVideo && ['online','unavailable'].includes(liveStatus);
-      youtube.hidden = !watchVideo && !channel;
-      if (!youtube.hidden) youtube.href = watchVideo ? 'https://www.youtube.com/watch?v=' + currentVideo
-        : 'https://www.youtube.com/channel/' + channel + '/live';
       const stream = new URL('https://www.youtube.com/embed/' + (videoId || 'live_stream'));
       stream.search = 'autoplay=1&mute=1&playsinline=1&rel=0';
       if (!videoId && channel) {
@@ -1201,7 +1185,6 @@
         setPlayerCameraOpen(false);
         if (stillOpen && next) setPlayerCameraOpen(true);
       }
-      status.dataset.playbackBlocked = String(blocked);
       status.hidden = Boolean(next);
       status.textContent = next ? ''
         : liveStatus === 'offline' ? 'OFFLINE · ยังไม่มีภาพสด'
@@ -1256,10 +1239,6 @@
       if (!playerCameraSource) await loadPlayerCamera(currentShopId, true);
       if (document.getElementById('bettingView').classList.contains('hidden')) return;
       if (playerCameraSource || !open) setPlayerCameraOpen(open);
-      else {
-        const status = document.getElementById('playerCameraStatus');
-        if (status.dataset.playbackBlocked !== 'true') showExistingLiveLink();
-      }
     };
 
     function openLive() {
@@ -1272,20 +1251,7 @@
         document.getElementById('playerCameraToggle').focus({ preventScroll: true });
         return;
       }
-      showExistingLiveLink();
-    }
-
-    function showExistingLiveLink() {
       switchTab('live');
-      const link = document.getElementById('liveWatchLink');
-      if (link.hidden) return;
-      if (!mcDemo && liff.isInClient()) {
-        try {
-          liff.openWindow({ url: link.href, external: false });
-          return;
-        } catch { /* The regular link is still available. */ }
-      }
-      link.click();
     }
 
     function switchTab(tab) {

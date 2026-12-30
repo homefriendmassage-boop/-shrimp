@@ -40,12 +40,9 @@
 
       <div class="camera-controls d-grid d-sm-flex gap-2 mt-3">
         <button id="camera-refresh" type="button" class="btn btn-light px-3">รีเฟรช</button>
-        <a id="camera-youtube" class="btn btn-outline-light px-3" target="_blank" rel="noopener noreferrer">
-          เปิดดูในแอป YouTube
-        </a>
       </div>
       <p class="text-body-secondary small mt-3 mb-0">
-        หากภาพไม่ขึ้น ให้ตรวจสอบว่าช่องกำลังถ่ายทอดสด หรือลองกดรีเฟรชและเปิดดูในแอป YouTube
+        หากภาพไม่ขึ้น ให้ตรวจสอบว่าช่องกำลังถ่ายทอดสด หรือลองกดรีเฟรช
       </p>
       <p id="camera-status" class="mt-3" role="status"></p>
     </section>
@@ -132,7 +129,6 @@
       }
 
       const frame = document.getElementById('camera-frame');
-      const youtube = document.getElementById('camera-youtube');
       const cameraName = document.getElementById('camera-name');
       const tabs = document.getElementById('camera-tabs');
       const status = document.getElementById('camera-status');
@@ -187,9 +183,6 @@
         } else {
           frame.removeAttribute('src');
         }
-        const watchVideo = videoId && (confirmed || legacy || site.liveStatus === 'unavailable' || !camera.channelId);
-        youtube.href = watchVideo ? 'https://www.youtube.com/watch?v=' + encodeURIComponent(videoId)
-          : 'https://www.youtube.com/channel/' + encodeURIComponent(camera.channelId) + '/live';
         cameraButtons.forEach((button, number) => {
           button.setAttribute('aria-pressed', String(number === cameraIndex));
         });
