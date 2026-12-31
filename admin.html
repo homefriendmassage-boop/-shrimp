@@ -6,8 +6,8 @@
   <title>Admin Panel - บ่อตกกุ้ง</title>
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=qr-quiet-zone"></script>
-  <script src="table-payments-ui.js?v=report-day"></script>
-  <script src="admin-api-client.js?v=owner-cash-reserve"></script>
+  <script src="table-payments-ui.js?v=inline-feedback"></script>
+  <script src="admin-api-client.js?v=round-limits"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -452,6 +452,7 @@
         </div>
         <div id="controlRoundActions">
           <div id="sharedRoundActions">
+        <p id="tableRoundClock" class="round-sub-info" hidden></p>
         <div class="btn-group">
           <button class="btn btn-green" id="btnOpenRound" onclick="controlRound('createRound')"><i class="fa-solid fa-play"></i> 1. เปิดรอบใหม่</button>
           <button class="btn btn-yellow" id="btnCloseBetting" onclick="prepareCloseBetting()"><i class="fa-solid fa-pause"></i> 2. ปิดรับแทง</button>
@@ -552,6 +553,10 @@
             <button class="btn btn-blue" type="submit" disabled>บันทึกวงเงินสมาชิก</button>
             <p id="memberWalletLimitStatus" role="status"></p>
           </form>
+          <div id="memberWalletPermission" class="form-group" hidden>
+            <label><input type="checkbox" id="memberWalletPermissionInput" disabled> อนุญาตให้แอดมินคนนี้ปรับลิมิตออนไลน์รายสมาชิก</label>
+            <p id="memberWalletPermissionStatus" role="status"></p>
+          </div>
           <label style="display: block; font-size: 0.9rem; color: var(--text-muted); margin-bottom: 5px;">เปลี่ยนระดับสิทธิ์:</label>
           <div style="display: flex; gap: 10px;">
              <select id="selChangeRole" class="form-control" style="flex: 2; padding: 8px;" onchange="checkRoleChange()">
@@ -589,10 +594,10 @@
           <div class="form-group" id="settingWithdrawalFee">ค่าธรรมเนียมถอน Wallet เงินสด ฿0 · ค่าบริการถอนโบนัส 10%</div>
           <div class="form-group"><label>เปอร์เซ็นต์ค่าคอมมิชชั่น</label><input type="number" step="0.001" id="settingCommRate" class="form-control"></div>
           <div class="form-group"><label>ยอดแทงออนไลน์ขั้นต่ำ (บาท)</label><input type="number" id="settingMinBet" min="1" class="form-control"></div>
-          <div class="form-group"><label>ยอดแทงออนไลน์สูงสุด (บาท)</label><input type="number" id="settingMaxBet" class="form-control"></div>
+          <div class="form-group"><label>ยอดออนไลน์รวมสูงสุดต่อสมาชิกต่อรอบ (บาท)</label><input type="number" id="settingMaxBet" class="form-control"></div>
           <div class="form-group"><label for="settingTableMinBet">ยอดต่อบิลโต๊ะขั้นต่ำ (บาท)</label><input type="number" id="settingTableMinBet" min="1" class="form-control"></div>
-          <div class="form-group"><label for="settingTableMaxBet">ยอดต่อบิลโต๊ะสูงสุด (บาท)</label><input type="number" id="settingTableMaxBet" min="1" max="999999999" class="form-control"></div>
-          <p>เว้นว่างทั้งสองช่องเพื่อใช้ลิมิตออนไลน์ วงเงินสดของแต่ละโต๊ะตั้งแยกได้ในผังโต๊ะ</p>
+          <div class="form-group"><label for="settingTableMaxBet">ยอดรวมสูงสุดต่อโต๊ะต่อรอบ (บาท)</label><input type="number" id="settingTableMaxBet" min="1" max="999999999" class="form-control"></div>
+          <p>เว้นว่างทั้งสองช่องเพื่อใช้ค่าเริ่มต้นออนไลน์ ปรับลิมิตรายโต๊ะในผังโต๊ะได้ถึง 06:00 น. เวลาไทย</p>
           <button class="btn btn-blue" id="btnSaveSetting" style="width: 100%;" onclick="saveSettings()"><i class="fa-solid fa-floppy-disk"></i> บันทึกการตั้งค่า</button>
         </div>
       </div>
@@ -1004,6 +1009,7 @@
 
 
 
+  <div id="tablePaymentFeedback" class="card no-print" role="status" hidden style="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);width:min(480px,90vw);z-index:1000;pointer-events:none"></div>
   <dialog id="tablePaymentDialog" aria-labelledby="tablePaymentTitle" style="width:min(520px,93vw);max-height:88dvh;background:#171925;color:white;border:1px solid #465472;border-radius:14px">
     <h2 id="tablePaymentTitle"></h2>
     <form id="tablePaymentForm">
@@ -1266,8 +1272,9 @@
         currentOpId = user.uid;
         currentAdminName = user.display_name || user.member_id || 'พนักงานร้าน';
         currentUserRole = user.role;
+        canDelegateMemberWalletLimits = user.member_id === 'M0000' && ['Admin','Superadmin'].includes(currentUserRole);
         document.getElementById('memberWalletLimitForm').classList.toggle('hidden',
-          user.member_id !== 'M0000' || !['Admin','Superadmin'].includes(currentUserRole));
+          !canDelegateMemberWalletLimits && !user.can_manage_member_wallet_limits);
         document.getElementById('shopLiveLinkSettings').classList.toggle('hidden',
           user.status !== 'Active' || !['Admin','Superadmin','MC'].includes(currentUserRole));
         
@@ -1688,6 +1695,28 @@
     }
 
     let memberSearchRequest = 0;
+    let canDelegateMemberWalletLimits = false;
+    const memberWalletPermission = document.getElementById('memberWalletPermission');
+    const walletPermissionInput = document.getElementById('memberWalletPermissionInput');
+    const walletPermissionStatus = document.getElementById('memberWalletPermissionStatus');
+    walletPermissionInput.onchange = async () => {
+      const uid = selectedUserIdForManage;
+      const version = memberSearchRequest;
+      const allowed = walletPermissionInput.checked;
+      walletPermissionInput.disabled = true;
+      try {
+        await _supabase.setMemberWalletLimitPermission(uid, allowed);
+        if (version === memberSearchRequest) walletPermissionStatus.textContent = 'บันทึกสิทธิ์แล้ว';
+      } catch (error) {
+        if (version === memberSearchRequest) {
+          walletPermissionInput.checked = !allowed;
+          walletPermissionStatus.textContent = 'บันทึกสิทธิ์ไม่สำเร็จ [' + error.message + ']';
+        }
+      } finally {
+        if (version === memberSearchRequest) walletPermissionInput.disabled = false;
+      }
+    };
+
     const memberWalletLimitForm = document.getElementById('memberWalletLimitForm');
     const memberWalletLimitInput = document.getElementById('memberWalletLimitInput');
     const memberWalletLimitStatus = document.getElementById('memberWalletLimitStatus');
@@ -1700,6 +1729,10 @@
         const result = await _supabase.readMemberWalletLimit(uid);
         if (version !== memberSearchRequest) return;
         memberWalletLimitInput.value = result.wallet_round_limit ?? '';
+        if (!memberWalletPermission.hidden && canDelegateMemberWalletLimits) {
+          walletPermissionInput.checked = result.can_manage_member_wallet_limits === true;
+          walletPermissionInput.disabled = false;
+        }
         memberWalletLimitStatus.textContent = '';
         memberWalletLimitInput.disabled = memberWalletLimitSave.disabled = false;
       } catch {
@@ -1730,6 +1763,10 @@
     function clearManagedUser() {
         memberSearchRequest++;
         selectedUserIdForManage = '';
+        memberWalletPermission.hidden = true;
+        walletPermissionInput.disabled = true;
+        walletPermissionInput.checked = false;
+        walletPermissionStatus.textContent = '';
         memberWalletLimitInput.value = '';
         memberWalletLimitInput.disabled = memberWalletLimitSave.disabled = true;
         memberWalletLimitStatus.textContent = '';
@@ -1752,6 +1789,8 @@
             const [u] = matches;
             if(u) { 
                 selectedUserIdForManage = u.uid;
+                memberWalletPermission.hidden = !canDelegateMemberWalletLimits || u.member_id === 'M0000'
+                  || u.status !== 'Active' || !['Admin','Superadmin'].includes(u.role);
                 void loadMemberWalletLimit(u.uid, request);
                 const picture = document.getElementById('uManagePic');
                 picture.hidden = !u.profile_pic;
@@ -3088,6 +3127,23 @@
     // ฟังก์ชันควบคุมการจัดการตัดผล (ระบบตรวจสอบส่วนต่างก่อนตัดผล)
     // ==========================================
     let autoCloseAttemptedRound;
+    function renderTableRoundClock(status, remainingMs = 0) {
+      const clock = document.getElementById('tableRoundClock');
+      clock.hidden = !status;
+      if (status === 'open') {
+        const seconds = Math.ceil(remainingMs / 1000);
+        const minutesText = String(Math.floor(seconds / 60)).padStart(2, '0');
+        const secondsText = String(seconds % 60).padStart(2, '0');
+        const closesAt = new Intl.DateTimeFormat('th-TH', {
+          hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Bangkok',
+        }).format(Number(targetEndTimeMs));
+        clock.textContent = `กำลังรับยอด · เหลือ ${minutesText}:${secondsText} · ปิดรับ ${closesAt} น. (เวลาไทย)`;
+      } else {
+        clock.textContent = status;
+      }
+      clock.style.color = status === 'open' ? 'var(--yellow-main)' : 'var(--text-muted)';
+    }
+
     function startAdminTimer() {
       setInterval(() => {
         let el = document.getElementById('adminRoundSubInfo');
@@ -3097,6 +3153,7 @@
         if (dist <= 0) {
             renderRoundSidePause(null);
             el.innerText = 'หมดเวลา · ปิดรับยอดลูกค้า';
+            renderTableRoundClock('หมดเวลา · ปิดรับยอด');
             el.style.color = "var(--red-main)"; 
             isRoundOpen = false;
             targetEndTimeMs = 0;
@@ -3105,7 +3162,8 @@
               void prepareCloseBetting();
             } else renderTableGrid();
         } 
-        else if (dist > 0) { 
+        else if (dist > 0 && isRoundOpen) {
+            renderTableRoundClock('open', dist);
             let m = Math.floor((dist % 3600000) / 60000); let s = Math.floor((dist % 60000) / 1000); 
             el.innerText = `เปิดอยู่ • เหลือเวลา ${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}`; 
             el.style.color = "var(--yellow-main)"; 
@@ -3201,10 +3259,12 @@
               badge.innerHTML = `● LIVE`; badge.style.color = "var(--green-main)"; badge.style.background = "rgba(16,185,129,0.2)"; 
               isRoundOpen = true;
               subInfo.textContent = 'กำลังรับแทง';
+              renderTableRoundClock('open', targetEndTimeMs - now);
               subInfo.style.color = 'var(--text-muted)';
               document.getElementById('resolverStatusMsg').style.display = 'none';
           } 
           else if (r.status === 'Open' || r.status === 'Closed') { 
+              renderTableRoundClock(r.status === 'Open' ? 'หมดเวลา · ปิดรับยอด' : 'ปิดรับยอดแล้ว');
               badge.innerHTML = `● ปิดรับแทง`; badge.style.color = "var(--red-main)"; badge.style.background = "rgba(239,68,68,0.2)"; 
               isRoundOpen = false;
               if (r.status !== 'Open' || !canCorrectCashBets() || autoCloseAttemptedRound === r.round_id) {
@@ -3225,7 +3285,8 @@
           else { 
               badge.innerHTML = `● จบรอบแล้ว`; badge.style.color = "var(--text-muted)"; badge.style.background = "rgba(148,163,184,0.2)"; 
               subInfo.innerText = `ผลรอบนี้: ${r.result} (${r.weight} กรัม)`; subInfo.style.color = "var(--text-muted)"; 
-              isRoundOpen = false; targetEndTimeMs = 0; 
+              isRoundOpen = false; targetEndTimeMs = 0;
+              renderTableRoundClock('');
               document.getElementById('resolverStatusMsg').style.display = 'none';
           }
 
@@ -3283,6 +3344,7 @@
           renderTableRoundTotals(null);
           mcReadyRoundId = null;
           if (currentUserRole !== 'MC') renderTableGrid();
+          renderTableRoundClock('');
           document.getElementById('adminRoundId').textContent = 'รอบ -';
           document.getElementById('adminStatusBadge').textContent = 'ยังไม่มีรอบ';
           document.getElementById('adminRoundSubInfo').textContent = 'ยังไม่มีรอบในร้านนี้';
@@ -3298,6 +3360,7 @@
         isRoundOpen = false;
         targetEndTimeMs = 0;
         mcReadyRoundId = null;
+        renderTableRoundClock('โหลดสถานะรอบไม่สำเร็จ');
         document.getElementById('adminStatusBadge').textContent = 'โหลดไม่สำเร็จ';
         document.getElementById('adminRoundSubInfo').textContent = 'โหลดข้อมูลรอบไม่สำเร็จ ระบบจะลองใหม่';
         if (refreshTables) throw e;
@@ -3344,7 +3407,7 @@
         if (shop !== currentShopId) return;
         void notifyRound(roundId, 'opened');
         document.getElementById('resolverStatusMsg').style.display = 'none';
-        alert('เปิดรอบ ' + roundId + ' สำเร็จ!');
+        renderTableRoundClock('เปิดรอบแล้ว · กำลังโหลดเวลาปิดรับ');
       } catch (error) {
         const messages = {
           ROUND_PREVIOUS_UNFINISHED: 'กรุณาปิดรับและตัดผลรอบเดิมก่อนเปิดรอบใหม่',
@@ -3863,23 +3926,16 @@
       }
     }
 
-    async function setCashTableLimit(table, limit) {
-      const value = prompt('วงเงินค้างชำระของโต๊ะ (บาท) · ใส่ 0 เพื่อปิดโหมดเงินสด', limit ?? '');
+    async function setTableRoundLimit(table) {
+      const { base_limit, override } = await _supabase.tableRoundLimit(table, 'read');
+      const value = prompt('ยอดรวมต่อรอบ · โต๊ะ ' + table + ' · ค่าร้าน ฿' + Number(base_limit).toLocaleString('th-TH')
+        + '\nใช้ถึง 06:00 น. เวลาไทย · เว้นว่างเพื่อใช้ค่าร้าน · ใส่ 0 เพื่อไม่รับยอด', override ?? '');
       if (value === null) return;
-      if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(value.trim())) return alert('กรุณากรอกวงเงินให้ถูกต้อง');
-      try {
-        if (currentUserRole === 'MC') {
-          await _supabase.manageStaffTable({ table_no: table, operation: 'set_limit',
-            cash_limit: Number(value) > 0 ? value.trim() : null });
-        } else {
-          await _supabase.from('tables').update({ cash_limit: Number(value) || null })
-            .eq('shop_id', currentShopId).eq('table_no', table);
-        }
-        await loadTableList();
-      } catch (error) {
-        alert(error.message === 'CASH_TABLE_OPEN_BALANCE'
-          ? 'กรุณาเคลียร์ยอดและรอบที่ค้างก่อนปิดโหมดเงินสด' : tableBetErrors[error.message] || 'บันทึกวงเงินไม่สำเร็จ');
-      }
+      const amount = value.trim();
+      if (amount && !/^\d{1,9}$/.test(amount)) return alert('กรุณากรอกยอดเป็นจำนวนเต็มบาท');
+      const saved = await _supabase.tableRoundLimit(table, 'save', amount ? Number(amount) : null);
+      alert(saved.override === null ? 'ใช้ลิมิตปกติของร้านแล้ว' :
+        'ลิมิตโต๊ะต่อรอบ ฿' + Number(saved.override).toLocaleString('th-TH') + ' ถึง 06:00 น.');
     }
 
     let staffCashBetRetry = null;
@@ -3909,8 +3965,8 @@
       TABLE_MANAGEMENT_UNAVAILABLE: 'ระบบจัดการโต๊ะยังไม่พร้อม กรุณาตรวจ Logs ของ table-operations',
       TABLE_MANAGEMENT_SQL_REQUIRED: 'ยังไม่ได้ติดตั้ง SQL จัดการโต๊ะใน Supabase',
       TABLE_MANAGEMENT_PERMISSION: 'ระบบไม่มีสิทธิ์อ่านข้อมูลตรวจสอบโต๊ะ กรุณาอัปเดต SQL จัดการโต๊ะ',
-      TABLE_CREDIT_LIMIT: 'ยอดค้างเกินวงเงินของโต๊ะ',
-      CASH_TABLE_PRIOR_DEBT: 'โต๊ะนี้ยังค้างชำระจากรอบก่อน กรุณารับชำระให้ครบก่อนลงยอดใหม่'
+      TABLE_ROUND_LIMIT: 'ยอดรวมทุกบิลของโต๊ะเกินลิมิตต่อรอบ',
+      CASH_TABLE_PRIOR_DEBT: 'โต๊ะนี้ยังค้างรับหรือค้างจ่ายจากรอบก่อน กรุณาเคลียร์ให้ครบก่อนลงยอดใหม่'
     };
 
     function updateTableBetForm(form) {
@@ -4478,14 +4534,25 @@
       document.getElementById('tableBackToGrid').hidden = !physical;
       const management = document.getElementById('physicalTableActions');
       const editableTable = (owner || currentUserRole === 'MC') ? physical : null;
-      const managementKey = JSON.stringify([currentShopId, editableTable?.table_no, editableTable?.table_name,
-        editableTable?.is_open, editableTable?.is_hidden, editableTable?.cash_limit]);
-      management.hidden = !editableTable;
+      const managementKey = JSON.stringify([currentShopId, physical?.table_no, physical?.is_hidden, currentUserRole, editableTable?.table_no, editableTable?.table_name,
+        editableTable?.is_open, editableTable?.is_hidden, editableTable?.cash_limit, editableTable?.credit]);
+      management.hidden = !editableTable && !(physical && !physical.is_hidden && ['Admin','Superadmin','Cashier','MC'].includes(currentUserRole));
       if (management.dataset.key !== managementKey) {
         management.dataset.key = managementKey;
         management.replaceChildren();
+        if (physical && !physical.is_hidden && (owner || ['Admin','Superadmin','Cashier','MC'].includes(currentUserRole))) {
+          management.hidden = false;
+          management.append(button('ลิมิตโต๊ะต่อรอบ', () => setTableRoundLimit(physical.table_no)));
+        }
         if (editableTable) {
           const table_no = editableTable.table_no;
+          if (owner && !editableTable.is_hidden && editableTable.cash_limit == null && Number(editableTable.credit) === 0) {
+            management.append(button('เปิดโหมดโต๊ะ', async () => {
+              await _supabase.from('tables').update({ cash_limit: 1 })
+                .eq('shop_id', currentShopId).eq('table_no', table_no).eq('credit', 0);
+              await loadTableList();
+            }));
+          }
           management.append(button('แก้ชื่อโต๊ะ', async () => {
             const name = prompt('ชื่อโต๊ะ (เว้นว่างเพื่อใช้หมายเลขโต๊ะ)', editableTable.table_name || '');
             if (name === null) return;
@@ -4517,8 +4584,7 @@
             };
             management.append(button(editableTable.is_hidden ? 'แสดงโต๊ะ' : 'ซ่อนโต๊ะ', () => manage(stateKey)));
             if (!editableTable.is_hidden) {
-              management.append(button(editableTable.is_open ? 'ปิดรับยอด' : 'เปิดรับยอด', () => manage(openKey)),
-                button('วงเงินสด', () => setCashTableLimit(table_no, editableTable.cash_limit)));
+              management.append(button(editableTable.is_open ? 'ปิดรับยอด' : 'เปิดรับยอด', () => manage(openKey)));
             }
           }
         }
@@ -4578,7 +4644,7 @@
           : receive ? 'ต้องรับเงิน' : pay ? 'ต้องจ่ายเงิน' : '';
         const availability = row.is_hidden ? 'ซ่อน' : !row.is_open ? 'ปิด' : '';
         const state = [availability, activityLabel].filter(Boolean).join(' · ')
-          || (row.cash_limit == null ? 'ยังไม่ตั้งวงเงิน' : 'เคลียร์แล้ว');
+          || (row.cash_limit == null ? 'ยังไม่เปิดโหมดโต๊ะ' : 'เคลียร์แล้ว');
         const amount = activity === 'pending'
           ? Object.entries(stakes).filter(([, cents]) => cents > 0)
             .map(([side, cents]) => side + ' ' + tableMoney(cents / 100)).join(' · ')
@@ -4623,20 +4689,24 @@
       }
       const balance = Number(desk.credit);
       const current = tableRound?.bets.filter(b => b.table_no === desk.table_no) || [];
-      const activeStakes = current.reduce((cents, bet) => cents + (bet.cash_table && bet.status === 'Active'
-        ? Math.round(Number(bet.amount) * 100) : 0), 0);
-      const priorBalance = Math.round(balance * 100) + activeStakes;
-      const priorDebt = desk.cash_limit != null && tableRound?.status !== 'Ended'
-        && tableRound?.betsComplete && priorBalance < 0;
+      const deskNumbers = new Set([physical.table_no, ...tableDesks.filter(row => row.parent_table_no === physical.table_no).map(row => row.table_no)]);
+      const activeStakes = new Map();
+      for (const bet of tableRound?.bets || []) {
+        if (bet.cash_table && bet.status === 'Active' && deskNumbers.has(bet.table_no)) {
+          activeStakes.set(bet.table_no, (activeStakes.get(bet.table_no) || 0) + Math.round(Number(bet.amount) * 100));
+        }
+      }
+      const priorDebt = tableRound?.status !== 'Ended' && tableRound?.betsComplete && tableDesks.some(row =>
+        deskNumbers.has(row.table_no) && Math.round(Number(row.credit || 0) * 100) + (activeStakes.get(row.table_no) || 0) !== 0);
       const form = document.getElementById('staffCashBetForm');
       if (form.dataset.table !== desk.table_no || form.dataset.round !== tableRound?.id) form.classList.add('hidden');
       if (priorDebt && form.dataset.mode !== 'edit') form.classList.add('hidden');
-      const roundTotal = current.reduce((sum, bet) => sum + Number(bet.amount), 0);
+      const roundTotal = (tableRound?.bets || []).reduce((sum, bet) =>
+        deskNumbers.has(bet.table_no) && bet.cash_table && bet.status !== 'Cancelled' ? sum + Number(bet.amount) : sum, 0);
       status.textContent = (desk.parent_table_no ? deskName(physical) + ' / ' + deskName(desk) : deskName(desk)) + ' · รอบนี้ ฿' + roundTotal.toLocaleString('th-TH')
         + (balance < 0 ? ' · ยอดสะสมที่ต้องรับจากลูกค้า ' : balance > 0 ? ' · ยอดสะสมที่ต้องจ่ายให้ลูกค้า ' : ' · ยอดสะสมสุทธิ ')
         + customerPaymentMoney(Math.abs(balance))
-        + (desk.cash_limit == null ? '' : ' · วงเงิน ฿' + Number(desk.cash_limit).toLocaleString('th-TH'))
-        + (priorDebt ? ' · ต้องเคลียร์ยอดรอบก่อน ' + tableMoney(-priorBalance / 100) + ' ก่อนลงยอดใหม่' : '');
+        + (priorDebt ? ' · ต้องเคลียร์ยอดรับ–จ่ายรอบก่อน' : '');
       const key = JSON.stringify([desk, physical?.is_open, current, tableRound?.id, tableRound?.status, tableRound?.locked, isRoundOpen, priorDebt]);
       if (actions.dataset.key === key) return;
       actions.dataset.key = key;
@@ -4698,7 +4768,6 @@
         update(desk.is_hidden ? { is_hidden: false } : { is_hidden: true, is_open: false })));
       if (!desk.is_hidden) {
         actions.append(button(desk.is_open ? 'ปิดรับยอด' : 'เปิดรับยอด', () => update({ is_open: !desk.is_open })));
-        if (owner && !desk.parent_table_no) actions.append(button('วงเงินสด', () => setCashTableLimit(desk.table_no, desk.cash_limit)));
         if (physical?.is_open && desk.is_open && desk.cash_limit != null) {
 
           if (isRoundOpen && !priorDebt) actions.append(button('ลงยอดให้โต๊ะ', () => openTableBetForm(desk, 'normal'), 'btn-blue'));
@@ -4722,12 +4791,9 @@
       const count = prompt('สร้างโต๊ะหมายเลข 1 ถึง (เก็บโต๊ะเดิมไว้)', '30');
       if (count === null) return;
       if (!/^(?:[1-9]\d?|100)$/.test(count.trim())) return alert('กรอกจำนวนโต๊ะตั้งแต่ 1 ถึง 100');
-      const limit = prompt('วงเงินสดต่อโต๊ะใหม่ (บาท)');
-      if (limit === null) return;
-      if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(limit.trim()) || Number(limit) <= 0) return alert('กรอกวงเงินมากกว่า 0');
       button.disabled = true;
       try {
-        const { added } = await _supabase.createCashTables(Number(count), limit.trim());
+        const { added } = await _supabase.createCashTables(Number(count), '1');
         await loadTableList();
         alert('เพิ่มโต๊ะใหม่ ' + added + ' โต๊ะ');
       } catch { alert('สร้างโต๊ะชุดไม่สำเร็จ'); }
@@ -4746,25 +4812,18 @@
       if (button.disabled) return;
       button.disabled = true;
       try {
-        let cash_limit;
         if (currentUserRole === 'MC') {
-          const limit = prompt('วงเงินสดสำหรับโต๊ะใหม่ (บาท)');
-          if (limit === null) return;
-          cash_limit = limit.trim();
-          if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(cash_limit) || Number(cash_limit) <= 0) {
-            return alert('กรอกวงเงินมากกว่า 0');
-          }
-          await _supabase.manageStaffTable({ table_no: tableNo, operation: 'add', cash_limit });
+          await _supabase.manageStaffTable({ table_no: tableNo, operation: 'add', cash_limit: '1' });
         } else {
           const { data } = await _supabase.from('tables')
-            .insert([{ shop_id: currentShopId, table_no: tableNo, credit: 0 }]).select('table_no');
+            .insert([{ shop_id: currentShopId, table_no: tableNo, credit: 0, cash_limit: 1 }]).select('table_no');
           if (!data?.some(row => row.table_no === tableNo)) throw new Error('TABLE_INSERT_NOT_CONFIRMED');
         }
         input.value = '';
         await loadTableList();
       } catch (error) {
         alert(error.message === 'TABLE_ALREADY_EXISTS'
-          ? 'หมายเลขโต๊ะนี้มีอยู่แล้ว' : 'เพิ่มหรือโหลดโต๊ะไม่สำเร็จ [' + error.message + ']');
+          ? 'หมายเลขโต๊ะนี้มีอยู่แล้ว ลองเลือกตัวกรองโต๊ะที่ซ่อน หากเคยลบออกจากผัง ให้เจ้าของร้านกู้คืนโต๊ะเดิม' : 'เพิ่มหรือโหลดโต๊ะไม่สำเร็จ [' + error.message + ']');
       } finally { button.disabled = false; }
     }
     let tableQrRefresh;
@@ -4920,7 +4979,7 @@
       const tableMax = maxInput === '' ? null : Number(maxInput);
       if ((tableMin !== null || tableMax !== null) &&
           (!Number.isInteger(tableMin) || !Number.isInteger(tableMax) || tableMin < 1 || tableMax < tableMin || tableMax > 999999999)) {
-        return alert('กรอกขั้นต่ำและสูงสุดต่อบิลโต๊ะเป็นจำนวนเต็มบาท โดยสูงสุดต้องไม่น้อยกว่าขั้นต่ำ');
+        return alert('กรอกขั้นต่ำต่อบิลและยอดรวมสูงสุดต่อรอบเป็นจำนวนเต็มบาท โดยสูงสุดต้องไม่น้อยกว่าขั้นต่ำ');
       }
       try {
         const { data: saved } = await _supabase.from('system_settings').update({

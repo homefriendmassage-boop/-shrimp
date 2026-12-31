@@ -9,6 +9,8 @@ function createTablePaymentsUi({ config, shopId, ledgerChanged, loadEndedRoundsF
   const method = document.getElementById('tablePaymentMethod');
   const status = document.getElementById('tablePaymentStatus');
   const qr = document.getElementById('tablePaymentQr');
+  const feedback = document.getElementById('tablePaymentFeedback');
+  let feedbackTimeout;
   const report = document.getElementById('tablePaymentReport');
   const reportDay = document.getElementById('tablePaymentReportDay');
   const reportRound = document.getElementById('tablePaymentReportRound');
@@ -73,6 +75,8 @@ function createTablePaymentsUi({ config, shopId, ledgerChanged, loadEndedRoundsF
     if (!opened) return;
     const total = selectedAmounts().reduce((sum,row)=>sum+cents(row.amount),0);
     document.getElementById('tablePaymentTotal').textContent = baht(total);
+    const action = opened.direction === 'deposit' ? 'บันทึกรับ' : 'บันทึกจ่าย';
+    document.getElementById('tablePaymentSubmit').textContent = action + ' ' + baht(total);
     const transfer = method.value !== 'cash';
     document.getElementById('tablePaymentProofFields').hidden = !transfer;
     const showQr = method.value === 'transfer' && opened.direction === 'deposit';
@@ -170,7 +174,12 @@ function createTablePaymentsUi({ config, shopId, ledgerChanged, loadEndedRoundsF
       await ledgerChanged();
       dialog.close();
       retry = null;
-      alert(result.code === 'PENDING' ? 'ส่งให้แคชเชียร์ตรวจแล้ว ยอดโต๊ะยังค้างอยู่' : 'บันทึกรับ–จ่ายแล้ว');
+      clearTimeout(feedbackTimeout);
+      feedback.textContent = result.code === 'PENDING'
+        ? 'ส่งให้แคชเชียร์ตรวจแล้ว ยอดโต๊ะยังค้างอยู่'
+        : 'บันทึกรับ–จ่ายแล้ว';
+      feedback.hidden = false;
+      feedbackTimeout = setTimeout(() => { feedback.hidden = true; }, 5000);
       if (report.open) void loadReport();
     } catch (error) { status.textContent=message(error); }
     finally { updating=button.disabled=false; }
