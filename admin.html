@@ -7,7 +7,7 @@
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=qr-quiet-zone"></script>
   <script src="table-payments-ui.js?v=inline-feedback"></script>
-  <script src="admin-api-client.js?v=round-limits"></script>
+  <script src="admin-api-client.js?v=wallet-deposit-history"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -790,6 +790,13 @@
            <div style="text-align:center; color: var(--text-muted); padding: 15px;">กำลังโหลด...</div>
         </div>
       </div>
+      <details id="walletDepositHistory" class="card hidden">
+        <summary>ประวัติฝาก Wallet และสลิป</summary>
+        <p id="walletDepositHistoryStatus" role="status"></p>
+        <button type="button" class="btn btn-outline" id="walletDepositReload">โหลดล่าสุด</button>
+        <div id="walletDepositRows"></div>
+        <button type="button" class="btn btn-outline" id="walletDepositMore" hidden>ดูรายการก่อนหน้า</button>
+      </details>
     </div>
 
     <!-- View 3: รายงานผล และสั่งพิมพ์ -->
@@ -1266,6 +1273,7 @@
         const access = await _supabase.access();
         partnerReportGroupName = access.partner_group_name;
         document.getElementById('bonusAuditOpen').classList.toggle('hidden', !['Admin','Superadmin'].includes(access.staff?.role));
+        document.getElementById('walletDepositHistory').classList.toggle('hidden', !['Admin','Superadmin'].includes(access.staff?.role));
         document.getElementById('walletAuditOpen').classList.toggle('hidden', !['Admin','Superadmin'].includes(access.staff?.role));
         const user = access.staff;
         if (!user?.uid) throw new Error('LINE_AUTH_INVALID');
@@ -2000,6 +2008,84 @@
         }
       } catch { /* Existing queue remains available. */ }
     }
+
+    const walletDepositHistory = document.getElementById('walletDepositHistory');
+    const walletDepositRows = document.getElementById('walletDepositRows');
+    const walletDepositMore = document.getElementById('walletDepositMore');
+    const walletDepositHistoryStatus = document.getElementById('walletDepositHistoryStatus');
+    let walletDepositOffset = 0;
+    let walletDepositRead = 0;
+
+    async function loadWalletDepositHistory(reset) {
+      const version = ++walletDepositRead;
+      const shop = currentShopId;
+      walletDepositMore.disabled = true;
+      if (reset) {
+        walletDepositOffset = 0;
+        walletDepositRows.replaceChildren();
+        walletDepositMore.hidden = true;
+      }
+      walletDepositHistoryStatus.textContent = 'กำลังโหลดประวัติฝาก…';
+      try {
+        const { entries, more } = await _supabase.readWalletDepositHistory(walletDepositOffset);
+        if (version !== walletDepositRead || shop !== currentShopId) return;
+        for (const row of entries) {
+          const card = document.createElement('section');
+          card.className = 'card';
+          const member = row.member_id ? formatMemberCode(shop, row.member_id) : '';
+          walletAuditParagraph(card, [member, row.display_name, auditMoney(row.amount)].filter(Boolean).join(' · '));
+          const label = { Pending:'รอตรวจ', Approved:'อนุมัติแล้ว', Automatic:'เติมอัตโนมัติแล้ว', Rejected:'ปฏิเสธแล้ว' }[row.status] || row.status;
+          walletAuditParagraph(card, label + ' · ' + auditDate(row.submitted_at));
+          if (row.status === 'Approved' || row.status === 'Automatic') {
+            const actor = [row.approver_name, row.approver_member_id && formatMemberCode(shop, row.approver_member_id)].filter(Boolean).join(' · ');
+            walletAuditParagraph(card, 'อนุมัติโดย ' + (actor || 'ไม่มีข้อมูลผู้อนุมัติ')
+              + (row.approved_at ? ' · ' + auditDate(row.approved_at) : ' · ไม่มีเวลาอนุมัติในประวัติเดิม'));
+          }
+          if (row.bank_reference) walletAuditParagraph(card, 'เลขอ้างอิงธนาคาร ' + row.bank_reference);
+          if (row.item.startsWith('request:')) walletAuditParagraph(card, 'คำขอ #' + row.item.slice(8));
+          if (row.has_slip) {
+            const open = document.createElement('button');
+            open.type = 'button';
+            open.textContent = 'ดูรูปสลิป';
+            open.className = 'btn btn-outline';
+            const image = document.createElement('img');
+            image.alt = 'สลิปฝากเงิน Wallet';
+            image.style.cssText = 'max-width:100%;max-height:460px;object-fit:contain';
+            image.hidden = true;
+            open.onclick = async () => {
+              open.disabled = true;
+              try {
+                const { image_url } = await _supabase.openWalletDepositSlip(row.item);
+                if (shop !== currentShopId || !card.isConnected) return;
+                image.src = image_url;
+                image.hidden = false;
+              } catch { walletDepositHistoryStatus.textContent = 'เปิดรูปสลิปไม่สำเร็จ กรุณาลองอีกครั้ง'; }
+              finally { open.disabled = false; }
+            };
+            card.append(open, image);
+          } else walletAuditParagraph(card, 'ไม่มีรูปสลิปในคลังของรายการนี้');
+          walletDepositRows.append(card);
+        }
+        walletDepositOffset += entries.length;
+        walletDepositMore.hidden = !more;
+        walletDepositHistoryStatus.textContent = walletDepositOffset ? '' : 'ไม่พบรายการฝาก Wallet';
+      } catch {
+        if (version === walletDepositRead && shop === currentShopId) {
+          walletDepositHistoryStatus.textContent = 'โหลดประวัติฝากไม่สำเร็จ กรุณาลองอีกครั้ง';
+        }
+      } finally {
+        if (version === walletDepositRead) walletDepositMore.disabled = false;
+      }
+    }
+    walletDepositHistory.addEventListener('toggle', () => {
+      if (walletDepositHistory.open) void loadWalletDepositHistory(true);
+      else {
+        walletDepositRead++;
+        walletDepositRows.replaceChildren();
+      }
+    });
+    document.getElementById('walletDepositReload').onclick = () => loadWalletDepositHistory(true);
+    walletDepositMore.onclick = () => loadWalletDepositHistory(false);
 
     let pendingQueueLoad = 0;
     let pendingQueueApplied = 0;

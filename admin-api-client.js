@@ -120,6 +120,8 @@ function createAdminApiClient(config, getShopId) {
     tableCashReport: day => call({ action: 'table_cash_report', day }),
     approveWalletDeposit: requestId => call({ action: 'wallet_approve_deposit', request_id: String(requestId) }),
     approveWalletWithdrawal: (requestId, slip) => call({ action: 'wallet_approve_withdrawal', request_id: String(requestId), slip }),
+    readWalletDepositHistory: offset => call({ action: 'wallet_deposit_history', offset }),
+    openWalletDepositSlip: item => call({ action: 'wallet_deposit_history', item }),
     walletPayoutOutbox: () => call({ action: 'wallet_payout_outbox' }),
     openWalletNotice: requestId => call({ action: 'wallet_notice_open', request_id: requestId }),
     access: () => call({ action: 'access' }),
