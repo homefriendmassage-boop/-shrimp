@@ -94,7 +94,7 @@ function createAdminApiClient(config, getShopId) {
     saveMemberWalletLimit: (uid, limit) => call({ action: 'staff_member_wallet_limit', operation: 'save',
       member_uid: uid, wallet_round_limit: limit }),
     readShopYouTubeChannel: () => call({ action: 'staff_shop_live_link', operation: 'read' }),
-    saveShopYouTubeChannel: channelId => call({ action: 'staff_shop_live_link', operation: 'save', channel_id: channelId }),
+    saveShopYouTubeChannel: (channelId, liveUrl) => call({ action: 'staff_shop_live_link', operation: 'save', channel_id: channelId, live_url: liveUrl }),
     setRoundBetPause: details => call({ action: 'round_set_bet_pause', ...details }),
     openRound: () => call({ action: 'round_open' }),
     finalizeRound: (roundId, weight) => call({ action: 'round_finalize', round_id: roundId, weight }),

@@ -172,9 +172,10 @@
         const offline = site.liveStatus === 'offline' || site.liveStatus === 'unconfigured';
         document.getElementById('camera-badge').textContent = confirmed ? 'LIVE' : offline ? 'OFFLINE' : 'ยังตรวจสอบไม่ได้';
         const legacy = site.liveStatus === undefined;
-        const canEmbed = confirmed || legacy || (site.channelFallback && !videoId);
+        const manual = site.liveStatus === 'manual' && videoId === camera.liveVideoId && Boolean(videoId);
+        const canEmbed = confirmed || manual || legacy || (site.channelFallback && !videoId);
         document.getElementById('camera-player').hidden = !canEmbed;
-        status.textContent = confirmed ? '' : offline ? 'ยังไม่มีภาพสดจากกล้อง'
+        status.textContent = confirmed || manual ? '' : offline ? 'ยังไม่มีภาพสดจากกล้อง'
           : site.liveStatus === 'unavailable' ? 'ไลฟ์นี้ยังไม่อนุญาตให้เปิดดูแบบฝัง'
           : 'ยังยืนยันภาพสดไม่ได้ กรุณาตรวจลิงก์ไลฟ์ใน YouTube Studio';
         if (canEmbed) {
