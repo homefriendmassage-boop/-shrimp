@@ -7,7 +7,7 @@
   <script src="config.js?v=member-code-1"></script>
   <script src="payment-ui.js?v=qr-quiet-zone"></script>
   <script src="table-payments-ui.js?v=inline-feedback"></script>
-  <script src="admin-api-client.js?v=wallet-deposit-history"></script>
+  <script src="admin-api-client.js?v=youtube-channel"></script>
   <script src="promoter-team.js?v=plan-tiers-1"></script>
   <script src="accounting-day.js?v=1"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
@@ -465,12 +465,12 @@
           </div>
         </div>
         <details id="shopLiveLinkSettings" class="hidden" style="margin:12px 0">
-          <summary>ลิงก์ไลฟ์ YouTube ของร้าน</summary>
+          <summary>ช่อง YouTube สำหรับไลฟ์ของร้าน</summary>
           <form id="shopLiveLinkForm" style="margin-top:8px">
-            <label for="shopLiveLinkInput">ลิงก์จากปุ่มแชร์ใน YouTube</label>
-            <input id="shopLiveLinkInput" type="url" class="form-control" placeholder="https://youtube.com/live/…" maxlength="2048">
-            <p style="color:var(--text-muted)">ล้างช่องแล้วบันทึกเพื่อกลับไปค้นหาจาก Channel ID ของร้าน</p>
-            <button type="submit" class="btn btn-blue" disabled>บันทึกลิงก์ไลฟ์</button>
+            <label for="shopLiveLinkInput">YouTube Channel ID</label>
+            <input id="shopLiveLinkInput" type="text" class="form-control" placeholder="UC…" pattern="UC[A-Za-z0-9_\-]{22}" maxlength="24" autocomplete="off" required>
+            <p style="color:var(--text-muted)">ระบบค้นหาไลฟ์ล่าสุดจากช่องนี้อัตโนมัติ กรอกครั้งเดียวและแก้เมื่อเปลี่ยนช่อง YouTube</p>
+            <button type="submit" class="btn btn-blue" disabled>บันทึก Channel ID</button>
             <p id="shopLiveLinkStatus" role="status"></p>
           </form>
         </details>
@@ -1176,7 +1176,7 @@
             return;
           }
           if (new URLSearchParams(location.search).get('saas') === '1' || urlParams.get('saas') === '1') {
-            const { mountSaasAdmin } = await import('./saas-admin.js?v=shop-camera');
+            const { mountSaasAdmin } = await import('./saas-admin.js?v=youtube-channel');
             await mountSaasAdmin();
             return;
           }
@@ -1884,17 +1884,15 @@
       if (!shopLiveLinkSettings.open) return;
       const shop = currentShopId;
       shopLiveLinkInput.disabled = shopLiveLinkSave.disabled = true;
-      shopLiveLinkStatus.textContent = 'กำลังโหลดลิงก์…';
+      shopLiveLinkStatus.textContent = 'กำลังโหลด Channel ID…';
       try {
-        const result = await _supabase.readShopLiveLink();
+        const result = await _supabase.readShopYouTubeChannel();
         if (shop !== currentShopId) return;
-        shopLiveLinkInput.value = result.live_url;
+        shopLiveLinkInput.value = result.channel_id;
         shopLiveLinkStatus.textContent = result.live_enabled ? '' : 'ร้านยังปิดสิทธิ์ดูไลฟ์อยู่';
         shopLiveLinkInput.disabled = shopLiveLinkSave.disabled = false;
       } catch (error) {
-        if (shop === currentShopId) shopLiveLinkStatus.textContent = error.message === 'SHOP_CAMERA_NOT_CONFIGURED'
-          ? 'ให้ Superadmin ตั้งค่ากล้องของร้านใน SaaS ครั้งแรกก่อน'
-          : 'โหลดลิงก์ไม่ได้ ลองปิดแล้วเปิดหัวข้อนี้อีกครั้ง';
+        if (shop === currentShopId) shopLiveLinkStatus.textContent = 'โหลด Channel ID ไม่ได้ ลองปิดแล้วเปิดหัวข้อนี้อีกครั้ง';
       }
     });
 
@@ -1905,14 +1903,14 @@
       shopLiveLinkInput.disabled = shopLiveLinkSave.disabled = true;
       shopLiveLinkStatus.textContent = 'กำลังบันทึก…';
       try {
-        const result = await _supabase.saveShopLiveLink(shopLiveLinkInput.value.trim());
+        const result = await _supabase.saveShopYouTubeChannel(shopLiveLinkInput.value.trim());
         if (shop !== currentShopId) return;
-        shopLiveLinkInput.value = result.live_url;
-        shopLiveLinkStatus.textContent = (result.live_url ? 'บันทึกลิงก์แล้ว' : 'ล้างลิงก์แล้ว') +
+        shopLiveLinkInput.value = result.channel_id;
+        shopLiveLinkStatus.textContent = 'บันทึก Channel ID แล้ว' +
           (result.live_enabled ? '' : ' · ร้านยังปิดสิทธิ์ดูไลฟ์อยู่');
       } catch (error) {
-        if (shop === currentShopId) shopLiveLinkStatus.textContent = error.message === 'LIVE_URL_INVALID'
-          ? 'กรุณาวางลิงก์ดูวิดีโอจากปุ่มแชร์ใน YouTube' : 'บันทึกลิงก์ไม่ได้ กรุณาลองอีกครั้ง';
+        if (shop === currentShopId) shopLiveLinkStatus.textContent = error.message === 'YOUTUBE_CHANNEL_INVALID'
+          ? 'กรอก Channel ID ที่ขึ้นต้นด้วย UC และมี 24 ตัวอักษร' : 'บันทึก Channel ID ไม่ได้ กรุณาลองอีกครั้ง';
       } finally {
         if (shop === currentShopId) shopLiveLinkInput.disabled = shopLiveLinkSave.disabled = false;
       }
